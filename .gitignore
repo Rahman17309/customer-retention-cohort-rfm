@@ -1,0 +1,6 @@
+# Raw data (15 MB zip) is downloaded and hash-checked by src/download_data.py
+data/raw/
+__pycache__/
+.ipynb_checkpoints/
+*.pyc
+.DS_Store
