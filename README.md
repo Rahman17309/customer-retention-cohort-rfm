@@ -52,7 +52,7 @@ table with a reason, and stops if any of 17 validation checks fails. Notebook
 | Bad-debt adjustments (`A` invoices) and test products | 23 | −147,411 | removed |
 | No customer ID (guest or unregistered) | 229,201 | 2,568,806 of products | kept in totals, excluded from customer analyses |
 | Postage, fees, discounts, manual lines | 5,737 | — | labelled, excluded from customer spend |
-| Customer product cancellations | 17,587 | −709,990 | 16,057 matched back to the purchase they reverse; 1,530 refer to purchases before Dec 2009 |
+| Customer product cancellations | 17,587 | −709,990 | 16,057 matched back to the purchase they reverse; 1,530 have no earlier purchase in the data (bought before Dec 2009) |
 | Purchase invoices cancelled in full later (one 80,995-unit order, £168,470) | 275 | 392,719 | not counted as orders |
 
 ![Sheet overlap](images/01_sheet_overlap_duplicates.png)
