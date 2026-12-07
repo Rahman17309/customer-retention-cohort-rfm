@@ -38,6 +38,40 @@ description, quantity, invoice date, unit price (£), customer ID and country.
 `src/download_data.py` downloads a CSV export of both workbook sheets from a mirror pinned to one commit and
 checks it against SHA-256 hashes, so every rebuild runs on exactly the same data.
 
+## Day 1: data quality
+
+`src/clean.py` applies 28 logged rules (`data/clean/dq_log.csv`), moves 40,301 rows (3.78%) to a quarantine
+table with a reason, and stops if any of 17 validation checks fails. Notebook
+[01_data_quality](notebooks/01_data_quality.ipynb) re-checks the results in DuckDB SQL.
+
+| What was wrong | Rows | £ | What I did |
+|---|---:|---:|---|
+| 1–9 Dec 2010 exported twice (both workbook sheets contain those days) | 22,844 | 378,710 | removed, quarantined |
+| Other exact repeated lines (same invoice, item, quantity, price, minute) | 11,491 | 53,007 | removed, first copy kept |
+| Stock write-offs on sales invoices ("damaged", "check", "?") and zero-price lines with no customer | 5,943 | 0 | removed: inventory movements, not sales |
+| Bad-debt adjustments (`A` invoices) and test products | 23 | −147,411 | removed |
+| No customer ID (guest or unregistered) | 229,201 | 2,568,806 of products | kept in totals, excluded from customer analyses |
+| Postage, fees, discounts, manual lines | 5,737 | — | labelled, excluded from customer spend |
+| Customer product cancellations | 17,587 | −709,990 | 16,057 matched back to the purchase they reverse; 1,530 refer to purchases before Dec 2009 |
+| Purchase invoices cancelled in full later (one 80,995-unit order, £168,470) | 275 | 392,719 | not counted as orders |
+
+![Sheet overlap](images/01_sheet_overlap_duplicates.png)
+
+![Revenue bridge](images/02_revenue_bridge.png)
+
+What the clean data supports: **5,839 customers, 36,319 orders and £16.40m of net product revenue**,
+Dec 2009 – Dec 2011. Two caveats carry into every result:
+
+- **Dec 2009 is left-censored.** Everyone active in the first month looks new, so cohort comparisons start
+  with Jan 2010 and Dec 2009 is treated as the existing base.
+- **Guests are invisible.** 22.77% of lines have no customer ID and their share of sales jumps in November
+  (19.1% in 2010, 21.7% in 2011), so cohorts understate peak-season acquisition.
+
+![Monthly active customers](images/03_monthly_active_customers.png)
+
+Definitions (order, monetary value, cohort, window) and the traps in each raw column are in the
+[data dictionary](docs/data_dictionary.md).
+
 ## Plan for the week
 
 | Day | Work |
