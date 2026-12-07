@@ -3,7 +3,7 @@
 Source: **Online Retail II** (Chen, D. 2019, UCI Machine Learning Repository, CC BY 4.0,
 https://doi.org/10.24432/C5CG6D). Every invoice line of a UK-based, registered, non-store online retailer
 of all-occasion gift-ware between **1 Dec 2009 and 9 Dec 2011**. Many customers are wholesalers. Money is
-in **pounds sterling (GBP, £)**, excluding VAT as far as the source states. Timestamps are UK local time to
+in **pounds sterling (GBP, £)**. Timestamps are UK local time to
 the minute.
 
 `src/download_data.py` fetches the CSV export (pinned commit, SHA-256 checked). `src/clean.py` turns it into
