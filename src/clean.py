@@ -240,6 +240,7 @@ def build_orders(lines: pd.DataFrame, log: DQLog) -> pd.DataFrame:
     orders = orders.join(ret)
     for c in ["gross_value", "n_lines", "n_products", "units", "shipping_value", "returned_value"]:
         orders[c] = orders[c].fillna(0)
+    orders[["n_lines", "n_products", "units"]] = orders[["n_lines", "n_products", "units"]].astype(int)
     orders["returned_value"] = -orders["returned_value"]          # positive £ returned
     orders["net_value"] = (orders["gross_value"] - orders["returned_value"]).round(2)
     orders["gross_value"] = orders["gross_value"].round(2)
