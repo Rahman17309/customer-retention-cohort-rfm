@@ -1,0 +1,29 @@
+rule_id,rule,rows_affected,gbp_affected,action
+R01,"Parse quantity (int), unit_price (float), invoice_ts; customer_id '13085.0' -> '13085'",1067371,,typed
+R02,Exact duplicate line inside 1-9 Dec 2010 (the two workbook sheets overlap),22844,378710.08,removed -> quarantine
+R03,"Exact duplicate line elsewhere (same invoice, item, qty, price, minute)",11491,53006.79,removed -> quarantine (first copy kept)
+R04,Invoice prefix 'A': bad-debt accounting adjustments (no customer),6,-147614.08,removed -> quarantine
+R05,Stock code in lower case (e.g. '85123a' vs '85123A'),3345,,upper-cased so one product has one code
+R06,"Test products (TEST001, TEST002)",17,203.5,removed -> quarantine
+R07,"Negative quantity on a normal invoice (stock write-off: 'damaged', 'check', '?')",3393,,"removed -> quarantine (inventory movement, not a sale)"
+R08,Zero price and no customer (stock found / relabelled lines),2550,,"removed -> quarantine (inventory movement, not a sale)"
+R09,Cancellation invoice with positive quantity (a manual credit-note line),1,,"kept as exported (non-product line, no customer)"
+R10,Non-product line labelled 'shipping',3771,433410.51,"kept, excluded from product revenue"
+R11,Non-product line labelled 'fee_or_adjustment',1888,-359551.91,"kept, excluded from product revenue"
+R12,Non-product line labelled 'gift_voucher',78,1686.61,"kept, excluded from product revenue"
+R13,Zero unit price on a customer line (free samples / replacements),68,,"flagged, kept (adds units, no revenue)"
+R14,Blank description,0,,filled from the code's most common description (0 left blank)
+R15,"Stock codes with more than one description (renames, typos)",601,,kept; product_name = most common description per code
+R16,Invoices whose lines carry two different timestamps,83,,invoice_ts set to the invoice's first timestamp
+R17,"Country codes as exported ('EIRE', 'RSA', 'USA', 'Korea')",18431,,renamed to the country name
+R18,Country 'Unspecified' or 'European Community',813,,kept; customer country set to 'Unknown' unless known from other invoices
+R19,No customer ID (guest checkout or unregistered account),229201,2568806.36,"kept in revenue totals, excluded from customer analyses"
+R20,Outside the complete-month window Dec 2009 - Nov 2011 (1-9 Dec 2011),25193,,in_window = False (kept; outcome window only)
+R21,Customer product cancellations matched to the latest earlier purchase of the same item,16057,-680369.08,returned value attributed to that purchase invoice
+R22,"Customer product cancellations with no earlier purchase in the data (bought before Dec 2009, or under another account)",1530,-29620.95,flagged; excluded from customer net revenue
+R23,"Customer credits on non-product lines (discounts, postage refunds, manual credits)",799,-374800.45,"kept, excluded from product revenue"
+R24,"Purchase invoices with no product value (postage-only, samples, zero price)",369,,counts_as_order = False
+R25,Purchase invoices fully reversed by later cancellations (net value <= 0),275,392718.56,"is_reversed = True, counts_as_order = False"
+R26,Customers seen with more than one country,13,,country = the one on most of their lines
+R27,"Customer IDs with no counted order (only cancellations, reversed or zero-value invoices)",101,,not in customers table (no purchase to retain)
+R28,Customers whose first order is 1-9 Dec 2011 (after the window),27,,first_order_in_window = False

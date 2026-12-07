@@ -1,0 +1,18 @@
+check,passed,detail
+Row conservation: kept lines + quarantine = raw rows,True,"1,027,070 + 40,301 = 1,067,371 vs 1,067,371"
+Every raw row appears exactly once (by raw_row),True,
+No exact duplicate lines remain (as exported),True,
+All product cancellation lines have negative quantity,True,
+All sales lines have positive quantity,True,
+No negative unit prices,True,
+Customer IDs are 5-digit numbers,True,
+Orders: one row per invoice,True,
+Orders: one customer per invoice,True,0 invoices with >1 customer
+Orders gross value ties to sales product lines (known customers),True,"17,068,582.72 vs 17,068,582.72"
+Orders returned value ties to matched cancellation lines,True,"680,369.08 vs 680,369.08"
+Customers net value ties to counted orders,True,
+Customers n_orders ties to counted orders,True,
+Counted orders all have positive net value,True,
+first_order_ts <= last_order_ts,True,
+Every customer has a known country or 'Unknown',True,7 Unknown
+Data spans 1 Dec 2009 - 9 Dec 2011,True,
