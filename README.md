@@ -5,7 +5,7 @@ for, and which behaviours warn that a customer is about to go quiet? Built on **
 transactions** (UCI Online Retail II, Dec 2009 – Dec 2011) with Python, DuckDB SQL and executed notebooks.
 
 > Status: **in progress** (week 3 of my weekly portfolio plan, 7–13 Dec 2026). Day 1: problem, data
-> download, data-quality pipeline and data dictionary.
+> download, data-quality pipeline and data dictionary. Day 2: exploratory analysis and first findings.
 
 ## The business problem
 
@@ -71,6 +71,48 @@ Dec 2009 – Dec 2011. Two caveats carry into every result:
 
 Definitions (order, monetary value, cohort, window) and the traps in each raw column are in the
 [data dictionary](docs/data_dictionary.md).
+
+## Day 2: exploratory analysis and first findings
+
+Notebook [02_eda](notebooks/02_eda.ipynb). Gaps and frequency use **order-days** (distinct days with a counted
+order), because 3,611 of 36,319 orders (9.9%) were a second invoice on the same day.
+
+| Finding | Number | Method |
+|---|---:|---|
+| Customers who bought on one day only | 28.5% of customers, 3.8% of revenue | order-day counts |
+| Customers with 11+ order-days | 12.8% of customers, 62.3% of revenue | order-day counts |
+| Revenue concentration | Gini 0.736; top 10% of customers = 63.2% | Lorenz curve |
+| New customers with a 2nd order by day 90 / 365 | 42.0% / 70.5% (median wait 126 days) | Kaplan-Meier, censored at 9 Dec 2011, cohorts from Jan 2010 |
+| Sep–Nov joiners vs other months, by day 365 | 61.2% vs 73.2% | log-rank p = 0.00044 |
+| Regular customers' own median gap between visits | 50 days (77.4% under 90 days) | customers with 4+ order-days |
+| Silent 90+ days on 1 Sep 2011 who ordered again by 9 Dec | 29.7% (979 of 3,298) | follow-up of a naive 90-day churn flag |
+| Christmas share of past buying, holding frequency fixed | odds of coming back ×1.065 per +10 points (95% CI 1.043–1.088) | logistic regression |
+| Reorder within 365 days, lowest vs highest first-order value quintile | 57.7% vs 78.6% (AUC 0.602) | Mann-Whitney, 2010 joiners |
+
+![Order frequency vs revenue](images/04_order_frequency_vs_revenue.png)
+
+![Time to second order](images/06_time_to_second_order.png)
+
+![Purchase rhythm](images/07_customer_purchase_rhythm.png)
+
+![Seasonal comeback](images/08_seasonal_comeback.png)
+
+What this changes for the rest of the week:
+
+- **The second order is the hurdle.** Three in ten new customers never place one within a year, so a
+  second-order programme is the first lever to size on Saturday.
+- **Christmas joiners need a different clock.** They reorder as fast as everyone else for 90 days (41.8% vs
+  41.7%) and then stall until the next season. Calling them churned in spring would waste win-back spend.
+- **No flat 90-day churn rule.** Most regular customers reorder far more often than every 90 days, and almost
+  a third of "churned" customers came back within 100 days. Thursday's model will measure the current gap
+  against each customer's own rhythm and include seasonality.
+- **First orders say a little, not a lot.** Bigger first orders come back more often, but value alone separates
+  reorderers only weakly (AUC 0.602); UK vs abroad shows no significant difference (p = 0.29). First orders
+  that were later partly returned reorder *more* (79.8% vs 67.5%), likely because a return is itself contact
+  from an engaged account, so returns need care as a churn feature.
+
+Other charts: [Lorenz curve](images/05_revenue_lorenz.png),
+[first-order value vs reorder](images/09_first_order_value_vs_reorder.png).
 
 ## Plan for the week
 
