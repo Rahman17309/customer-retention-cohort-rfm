@@ -740,7 +740,7 @@ assert len(rfm) == check
 m12 = con.execute(f"SELECT SUM(net_value) FROM order_days WHERE day >= DATE '{SNAP}' - INTERVAL 365 DAY AND day < '{SNAP}'").fetchall()[0][0]
 assert abs(rfm.monetary.sum() - m12) < 0.01
 print(f"customers scored at {SNAP}: {len(rfm):,} | 12-month net revenue £{rfm.monetary.sum():,.0f} (ties to order_days)")
-bands = pd.concat({k: rfm[rfm.frequency > 0].groupby(k)[c].agg(["min", "max"]) for k, c in
+bands = pd.concat({k: rfm[rfm.frequency > 0].groupby(k)[c].agg(["min", "max", "size"]) for k, c in
                    [("f", "frequency"), ("m", "monetary")]}, axis=1).round(0)
 print("score bands among active customers (F = order-days, M = £ in 12 months):"); print(bands.to_string())
 seg = rfm.groupby("segment").agg(customers=("customer_id", "size"), median_recency=("recency_days", "median"),
@@ -823,6 +823,9 @@ src = mig[mig.segment_after == "Champions"].set_index("segment_before").customer
 print(f"\\nChampions at Dec 2011 who were already scored in Dec 2010: {src.sum():,}; their Dec 2010 segment:")
 print((100 * src / src.sum()).round(1).sort_values(ascending=False).to_string())
 champ_drop = mig[(mig.segment_before == "Champions") & mig.segment_after.isin(["Lost", "Hibernating", "At risk", "Cannot lose"])]
+nw = mig[mig.segment_before == "New"].set_index("segment_after").pct_of_before
+print(f"\\nDec 2010 New customers a year later: Hibernating {nw.get('Hibernating', 0)}% + Lost {nw.get('Lost', 0)}% = "
+      f"{nw.get('Hibernating', 0) + nw.get('Lost', 0):.1f}%")
 print(f"\\nDec 2010 Champions that were lapsing a year later (At risk, Cannot lose, Hibernating, Lost): "
       f"{champ_drop.customers.sum()} ({champ_drop.pct_of_before.sum():.1f}%)")
 mat.round(1)"""),
