@@ -144,3 +144,77 @@ A: I would be careful. A return is itself a later contact with the company, so c
 by definition, still engaged; the direction may be the other way round. It belongs in the model only measured
 at a point in time (returns before the scoring date) and checked on out-of-time data, not read as causal.
 
+
+## Day 3 (Wed 9 Dec 2026) — SQL deep-dive
+
+### What I did
+- Moved the retention logic into six plain DuckDB SQL files in `sql/`, so a BI team could schedule them: an
+  order-day base view, monthly cohort retention, revenue retention, an RFM snapshot that takes a date parameter,
+  a lapse-vs-own-rhythm query with a forward outcome, and a segment migration matrix.
+- Notebook 03 runs every query, prints the SQL, and asserts that each result ties back to the clean tables
+  (5,839 customers, 36,319 orders, £16,404,543 in the base view; 4,861 cohort customers; £7,949,573 of 12-month
+  revenue in the RFM snapshot) before charting it.
+- Validated RFM out of time: scored customers on 1 Sep 2011 and followed them to 9 Dec 2011.
+- Six charts: cohort heatmap, cumulative revenue per customer, segment shares, out-of-time check, migration
+  matrix, return rate by overdue ratio.
+
+### Key concepts
+- **Cohort denominators.** `FIRST_VALUE(active_customers) OVER (PARTITION BY cohort ORDER BY month_k)` gives
+  each cohort's size on every row without a self-join. Activity stops at the last complete month, so no cell is
+  read off a partial month, and averages across cohorts are size-weighted and only use cohorts observed that long.
+- **Zero-filled grids.** If a cohort buys nothing in a month, a plain `GROUP BY` drops the row and a running
+  total skips it. Building every (cohort, month) cell first with `range()` and a `LEFT JOIN` keeps the zeros.
+- **Ties in scoring.** `NTILE(5)` splits tied values across buckets arbitrarily: two customers with 2 orders can
+  get different F scores. `PERCENT_RANK` gives ties the same rank, so the score depends only on the value.
+- **Score among the right population.** Ranking F and M across everyone, including customers with no orders in
+  the last year, let the share of lapsed customers move the bands between snapshots. Ranking only active
+  customers keeps the bands stable (F=5 means 6+ order-days at both 2011 snapshots).
+- **Out-of-time validation of a segmentation.** A segment map is a hypothesis about future behaviour. Scoring at
+  1 Sep 2011 and checking who ordered by 9 Dec showed a clean ranking (87.3% of Champions vs 13.4% of Lost) and
+  an AUC of 0.801 for the plain R+F+M sum. That is the baseline any churn model must beat.
+- **Migration matrices.** Joining two snapshots shows flow, not just stock: 57.5% of Dec 2010 Champions stayed
+  Champions, and 51.3% of Dec 2010 New customers were Hibernating or Lost a year later.
+- **Left-censoring changes comparisons, not just levels.** Customers who bought before Dec 2009 look new in
+  early 2010, and they are habitual buyers. That inflates 2010 cohort retention compared with 2011, so a 65.0%
+  vs 53.5% gap cannot be read as acquisition getting worse.
+- **Relative vs absolute recency.** Days since last order divided by the customer's own median gap sounded
+  better than a flat threshold, but on its own it ranked lapse worse (AUC 0.643 vs 0.709). It still added
+  information inside the 90-day-silent group. Test a clever feature against the simple one before adopting it.
+
+### Interview Q&A
+
+**Q: Write a cohort retention query. What are the traps?**
+A: Assign each customer a cohort month from their first order (`MIN(day) OVER (PARTITION BY customer)`), compute
+the month offset of every active month with `date_diff('month', cohort, active_month)`, count distinct customers per
+cell and divide by the month-0 count with `FIRST_VALUE`. The traps: counting invoices instead of distinct
+customers; partial months at the end of the data; averaging percentages across cohorts of different sizes (weight
+by cohort size); comparing a cohort at month 12 with one observed for six months; and a first month in the data
+that is not really a cohort (left-censoring).
+
+**Q: NTILE or PERCENT_RANK for RFM scores?**
+A: NTILE forces equal-sized buckets, so tied values get split. In this data 1,607 active customers had exactly one
+order-day in the last year; NTILE would give some of them F=1 and others F=2 depending on row order. PERCENT_RANK
+gives ties the same score, which makes the score reproducible and explainable. The cost is unequal bucket sizes.
+
+**Q: How would you know an RFM segmentation is any good?**
+A: Score customers at a past date and check what happened next. Scored on 1 Sep 2011, segments ranked the share
+who ordered by 9 Dec from 87.3% (Champions) to 13.4% (Lost), and the R+F+M sum ranked customers with AUC 0.801. I
+would also check the segments are actionable (sizes big enough to run a campaign) and stable over time
+(the migration matrix).
+
+**Q: Newer cohorts retain worse. What do you tell the business?**
+A: First check whether the comparison is fair. Here the early 2010 cohorts include existing customers who only
+look new because the data starts in Dec 2009, and those customers reorder more. So 65.0% vs 53.5% is an upper
+bound on any decline, not proof of one. I would say that clearly and suggest the fix: compare cohorts that start
+after a long enough clean history, or look at it again once another year of data is available.
+
+**Q: You built a feature that was worse than the simple one. What did you do?**
+A: Kept the simple one as the baseline and checked where the new one helps. Days since last order ranked lapse
+with AUC 0.709 against 0.643 for the overdue ratio, but among customers already silent for 90+ days, those past
+twice their usual gap came back less often (47.3% vs 58.9%, p = 0.0051). So both go into the model and the model
+decides the weights, judged on out-of-time data.
+
+**Q: Why put SQL in .sql files instead of strings in a notebook?**
+A: They can be reviewed in a diff, run by a scheduler or a BI tool without Python, and reused with parameters (the
+RFM query runs at three snapshot dates unchanged). The notebook only runs them, checks the results tie out and
+charts them.
