@@ -577,6 +577,346 @@ findings.to_frame("value")'''),
   treated carefully as a churn feature."""),
 ]
 
+NB03 = [
+    ("md", """\
+# 03 · SQL deep-dive: cohorts, revenue retention, RFM segments and rhythm-relative lapse
+
+**Question for this notebook:** answer the Head of CRM's retention and segment questions in SQL that a BI
+team could schedule: how each monthly cohort holds up, how much revenue a new customer brings over time,
+who the customers are today (RFM), whether those segments predict what happens next, and how far each
+regular customer is past their own usual gap.
+
+The queries live in [`sql/`](../sql) as plain DuckDB files (CTEs and window functions, parameterised by
+snapshot date). This notebook runs them, checks that every result ties back to the clean tables, and charts
+the answers. Order-days (distinct days with a counted order) are the unit of a visit, as in notebook 02."""),
+    ("code", SETUP + """
+import numpy as np
+from scipy import stats
+from IPython.display import Markdown, display
+SQL = ROOT / "sql"
+def sql_text(name):
+    return (SQL / name).read_text()
+def show(name):
+    display(Markdown(f"`sql/{name}`\\n```sql\\n{sql_text(name)}\\n```"))
+def run(name, **params):
+    return con.execute(sql_text(name), params).df() if params else con.sql(sql_text(name)).df()
+con.execute(sql_text("00_order_days.sql"))
+base = con.sql("SELECT COUNT(*) AS order_days, COUNT(DISTINCT customer_id) AS customers, SUM(invoices) AS orders, "
+               "SUM(net_value) AS net_value FROM order_days").df().iloc[0]
+tie = con.sql("SELECT COUNT(*) AS customers, SUM(n_orders) AS orders, SUM(net_value) AS net_value FROM customers").df().iloc[0]
+assert base.customers == tie.customers and base.orders == tie.orders and abs(base.net_value - tie.net_value) < 0.01
+print(f"order_days view: {int(base.order_days):,} order-days, {int(base.customers):,} customers, "
+      f"{int(base.orders):,} orders, £{base.net_value:,.0f} (ties to the customers table)")"""),
+    ("code", 'show("00_order_days.sql")'),
+    ("md", """\
+## 1. Monthly cohort retention
+
+Customers grouped by the month of their first order (Jan 2010 – Nov 2011; Dec 2009 is left-censored). A cell
+is the share of the cohort with an order-day in month *k* after joining. Activity stops at Nov 2011, the last
+complete month, so no cell is read from the partial December. `FIRST_VALUE` over the cohort partition gives
+the denominator without a self-join."""),
+    ("code", 'show("01_cohort_retention.sql")'),
+    ("code", """\
+coh = run("01_cohort_retention.sql")
+coh["cohort_month"] = pd.to_datetime(coh["cohort_month"])
+sizes = coh[coh.month_k == 0].set_index("cohort_month").cohort_size
+check = con.execute("SELECT COUNT(*) FROM customers WHERE cohort_month BETWEEN '2010-01-01' AND '2011-11-01'").fetchall()[0][0]
+assert sizes.sum() == check
+grid = coh.pivot(index="cohort_month", columns="month_k", values="retention_pct")
+print(f"{len(sizes)} cohorts, {sizes.sum():,} new customers (ties to customers table) | "
+      f"cohort size {sizes.min()}-{sizes.max()}")
+grid.index = grid.index.strftime("%b %Y")
+grid[[1, 2, 3, 6, 9, 11, 12]]"""),
+    ("md", """\
+Size-weighted average retention by month *k*, using only cohorts observed for that long, and the same for
+the first five cohorts of 2010 against the first five of 2011 (Q1: are newer cohorts holding up better?)."""),
+    ("code", """\
+def weighted(df):
+    return (df.active_customers.sum() / df.cohort_size.sum() * 100)
+avg = coh[coh.month_k.between(1, 12)].groupby("month_k").apply(weighted, include_groups=False).round(1)
+print("all cohorts, size-weighted retention % by month k:")
+print(avg.to_string())
+early = {"Jan-May 2010": ("2010-01-01", "2010-05-01"), "Jan-May 2011": ("2011-01-01", "2011-05-01")}
+cmp = pd.DataFrame({name: coh[coh.cohort_month.between(*rng) & coh.month_k.between(1, 6)]
+                    .groupby("month_k").apply(weighted, include_groups=False)
+                    for name, rng in early.items()}).round(1)
+cmp.loc["mean k=1-6"] = cmp.mean().round(1)
+print(); print(cmp.to_string())
+# a two-proportion test on "active in month 1-6" customer-months would double count customers; compare customers instead
+ever = con.sql(\"\"\"
+SELECT cohort_month, customer_id,
+       MAX(CASE WHEN date_diff('month', cohort_month, CAST(date_trunc('month', day) AS DATE)) BETWEEN 1 AND 6
+                THEN 1 ELSE 0 END) AS active_k1_6
+FROM order_days
+WHERE (cohort_month BETWEEN '2010-01-01' AND '2010-05-01') OR (cohort_month BETWEEN '2011-01-01' AND '2011-05-01')
+GROUP BY ALL\"\"\").df()
+ever["year"] = pd.to_datetime(ever.cohort_month).dt.year
+ct = pd.crosstab(ever.year, ever.active_k1_6)
+chi2, p_year, _, _ = stats.chi2_contingency(ct)
+rate_year = (100 * ever.groupby("year").active_k1_6.mean()).round(1)
+print(f"\\nordered again in months 1-6: 2010 cohorts {rate_year[2010]}% (n={ct.loc[2010].sum()}), "
+      f"2011 cohorts {rate_year[2011]}% (n={ct.loc[2011].sum()}), chi2 = {chi2:.1f}, p = {p_year:.2g}")"""),
+    ("code", """\
+fig, ax = plt.subplots(figsize=(10, 6.4))
+g = grid.drop(columns=0)
+im = ax.imshow(g.values, cmap="Blues", vmin=0, vmax=40, aspect="auto")
+for i in range(g.shape[0]):
+    for j in range(g.shape[1]):
+        v = g.values[i, j]
+        if not np.isnan(v):
+            ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=6.5, color="white" if v > 25 else INK)
+ax.set_xticks(range(g.shape[1]), g.columns); ax.set_yticks(range(g.shape[0]),
+              [f"{m}  (n={n})" for m, n in zip(g.index, sizes.values)], fontsize=7.5)
+ax.set_xlabel("months since first order"); ax.grid(False)
+nov = list(g.index).index("Nov 2010")
+ax.add_patch(plt.Rectangle((12 - 1 - .5, nov - .5), 1, 1, fill=False, ec=BAD, lw=1.5))
+ax.annotate("Nov 2010 joiners come back\\nthe next November", xy=(11.5, nov), xytext=(14.5, nov + 4.5), fontsize=8,
+            color=BAD, arrowprops=dict(arrowstyle="->", color=BAD, lw=.8))
+fig.colorbar(im, ax=ax, shrink=.6, label="% of cohort active")
+ax.set_title(f"Typically {avg[1]:.0f}% of a cohort orders in its second month and {avg[12]:.0f}% in month 12",
+             loc="left")
+fig.tight_layout(); fig.savefig(IMG / "10_cohort_retention_heatmap.png"); plt.show()"""),
+    ("md", """\
+**Caveat on the 2010 vs 2011 comparison.** The data starts on 1 Dec 2009, so a customer who last bought in, say,
+Oct 2009 and came back in Mar 2010 is counted as a *new* Mar 2010 customer. Those are existing accounts with a
+habit of reordering, and they can only appear in the early 2010 cohorts (a 2011 "new" customer must have been
+absent for all of 2010 as well). The drop from 65.0% to 53.5% is therefore an upper bound on any real decline;
+some or all of it may be this left-censoring, and the data cannot separate the two."""),
+    ("md", """\
+## 2. Revenue retention: what is a new customer worth over time?
+
+Cumulative net revenue per acquired customer by month since joining, a historical LTV curve. A grid of every
+observable (cohort, month) cell is built first with `range()`, so months where a cohort spent nothing count as
+zero instead of disappearing, and each cohort contributes only to the months it was observed."""),
+    ("code", 'show("02_revenue_retention.sql")'),
+    ("code", """\
+rr = run("02_revenue_retention.sql")
+rr["cohort_month"] = pd.to_datetime(rr["cohort_month"])
+total_cohort_rev = rr.revenue.sum()
+check = con.execute(\"\"\"SELECT SUM(net_value) FROM order_days
+                   WHERE cohort_month BETWEEN '2010-01-01' AND '2011-11-01' AND day < '2011-12-01'\"\"\").fetchall()[0][0]
+assert abs(total_cohort_rev - check) < 0.01
+ltv = rr.pivot(index="cohort_month", columns="month_k", values="cum_revenue_per_customer")
+full12 = rr[(rr.month_k == 12)]
+w12 = (full12.cum_revenue_per_customer * full12.cohort_size).sum() / full12.cohort_size.sum()
+m0 = rr[rr.month_k == 0]; w0 = (m0.revenue.sum() / m0.cohort_size.sum())
+print(f"cohort revenue in the grid: £{total_cohort_rev:,.0f} (ties to order_days)")
+print(f"cohorts with 12 months observed: {len(full12)} ({full12.cohort_size.sum():,} customers)")
+print(f"net revenue per new customer: month 0 £{w0:,.0f} | by month 12 £{w12:,.0f} "
+      f"({w12 / w0:.1f}x the first month)")
+print(f"month-12 cumulative per customer, range across cohorts: £{full12.cum_revenue_per_customer.min():,.0f} "
+      f"({full12.loc[full12.cum_revenue_per_customer.idxmin(), 'cohort_month']:%b %Y}) to "
+      f"£{full12.cum_revenue_per_customer.max():,.0f} ({full12.loc[full12.cum_revenue_per_customer.idxmax(), 'cohort_month']:%b %Y})")
+out = ltv[[0, 3, 6, 12]].round(0); out.index = out.index.strftime("%b %Y"); out.head(14)"""),
+    ("code", """\
+fig, ax = plt.subplots(figsize=(9, 4.2))
+for cm, row in ltv.iterrows():
+    r = row.dropna()
+    if len(r) < 7: continue
+    col = ACCENT if cm.year == 2010 and cm.month <= 3 else MUTED
+    ax.plot(r.index, r.values, color=col, lw=1.6 if col == ACCENT else 1, alpha=1 if col == ACCENT else .7)
+    if col == ACCENT: ax.text(r.index[-1] + .3, r.values[-1], f"{cm:%b %Y}", color=col, fontsize=8, va="center")
+ax.yaxis.set_major_formatter(mtick.StrMethodFormatter("£{x:,.0f}"))
+ax.set_xlabel("months since first order"); ax.set_ylabel("cumulative net revenue per new customer")
+ax.set_title(f"A new customer is worth {w12 / w0:.1f}x their first month by month 12 (early-2010 cohorts lead, partly from left-censoring)",
+             loc="left", fontsize=10)
+fig.tight_layout(); fig.savefig(IMG / "11_cumulative_revenue_per_customer.png"); plt.show()"""),
+    ("md", """\
+## 3. RFM segmentation: who the customers are today
+
+Snapshot **1 Dec 2011** (everything before it). Recency = days since the last order-day; Frequency = order-days and
+Monetary = net revenue in the 365 days before the snapshot, so segments describe customers now. Scores 1-5 use
+`PERCENT_RANK`, which gives tied values the same score (`NTILE` splits ties across buckets at random). F and M are
+ranked only among customers active in the look-back, so lapsed customers do not shift the bands. Segments are
+named rules on the scores, with "New" (first order in the last 90 days) taking priority."""),
+    ("code", 'show("03_rfm.sql")'),
+    ("code", """\
+SNAP = "2011-12-01"
+rfm = run("03_rfm.sql", snapshot=SNAP)
+order = ["Champions", "Loyal", "Promising", "New", "Needs attention", "Cannot lose", "At risk", "Hibernating", "Lost"]
+assert rfm.customer_id.is_unique and set(rfm.segment) <= set(order)
+check = con.execute(f"SELECT COUNT(DISTINCT customer_id) FROM order_days WHERE day < '{SNAP}'").fetchall()[0][0]
+assert len(rfm) == check
+m12 = con.execute(f"SELECT SUM(net_value) FROM order_days WHERE day >= DATE '{SNAP}' - INTERVAL 365 DAY AND day < '{SNAP}'").fetchall()[0][0]
+assert abs(rfm.monetary.sum() - m12) < 0.01
+print(f"customers scored at {SNAP}: {len(rfm):,} | 12-month net revenue £{rfm.monetary.sum():,.0f} (ties to order_days)")
+bands = pd.concat({k: rfm[rfm.frequency > 0].groupby(k)[c].agg(["min", "max"]) for k, c in
+                   [("f", "frequency"), ("m", "monetary")]}, axis=1).round(0)
+print("score bands among active customers (F = order-days, M = £ in 12 months):"); print(bands.to_string())
+seg = rfm.groupby("segment").agg(customers=("customer_id", "size"), median_recency=("recency_days", "median"),
+                                 median_orders_12m=("frequency", "median"), revenue_12m=("monetary", "sum"),
+                                 lifetime_revenue=("lifetime_value", "sum")).reindex(order)
+seg["customers_%"] = (100 * seg.customers / seg.customers.sum()).round(1)
+seg["revenue_12m_%"] = (100 * seg.revenue_12m / seg.revenue_12m.sum()).round(1)
+seg.round(0)"""),
+    ("code", """\
+fig, ax = plt.subplots(figsize=(9, 4.2))
+y = np.arange(len(seg))[::-1]
+ax.barh(y + .2, seg["customers_%"], height=.4, color=MUTED, label="share of customers")
+ax.barh(y - .2, seg["revenue_12m_%"], height=.4, color=ACCENT, label="share of last-12-month revenue")
+for yi, c, r in zip(y, seg["customers_%"], seg["revenue_12m_%"]):
+    ax.text(c + .6, yi + .2, f"{c:.0f}%", va="center", fontsize=8, color=INK)
+    ax.text(r + .6, yi - .2, f"{r:.0f}%", va="center", fontsize=8, color=ACCENT)
+ax.set_yticks(y, seg.index); ax.xaxis.set_major_formatter(mtick.PercentFormatter(decimals=0))
+ax.grid(axis="y", visible=False); ax.legend(frameon=False, loc="lower right")
+ch = seg.loc["Champions"]
+ax.set_title(f"Champions are {ch['customers_%']:.0f}% of customers and {ch['revenue_12m_%']:.0f}% of the last 12 months' revenue",
+             loc="left")
+fig.tight_layout(); fig.savefig(IMG / "12_rfm_segments.png"); plt.show()"""),
+    ("md", """\
+## 4. Do the segments predict anything? An out-of-time check
+
+A segmentation is only useful if it ranks what happens next. Re-run the same query at **1 Sep 2011** and follow
+each segment through 9 Dec 2011 (99 days, which includes the Christmas peak): share who ordered again and the
+revenue they brought."""),
+    ("code", """\
+VSNAP, HORIZON_END = "2011-09-01", "2011-12-09"
+past = run("03_rfm.sql", snapshot=VSNAP)
+fut = con.sql(f"SELECT customer_id, SUM(net_value) AS future_value FROM order_days "
+              f"WHERE day >= '{VSNAP}' AND day <= '{HORIZON_END}' GROUP BY ALL").df()
+past = past.merge(fut, on="customer_id", how="left").fillna({"future_value": 0})
+past["came_back"] = past.future_value > 0
+val = past.groupby("segment").agg(customers=("customer_id", "size"), came_back_pct=("came_back", "mean"),
+                                  future_revenue=("future_value", "sum")).reindex(order)
+val["came_back_pct"] = (100 * val.came_back_pct).round(1)
+val["future_revenue_%"] = (100 * val.future_revenue / past.future_value.sum()).round(1)
+val["revenue_per_customer"] = (val.future_revenue / val.customers).round(0)
+new_cust_rev = con.execute(f"SELECT SUM(net_value) FROM order_days WHERE cohort_month >= '{VSNAP}'").fetchall()[0][0]
+print(f"customers scored at {VSNAP}: {len(past):,} | came back by {HORIZON_END}: {past.came_back.mean():.1%} | "
+      f"their revenue £{past.future_value.sum():,.0f} (customers first seen after the snapshot add £{new_cust_rev:,.0f})")
+# Rank power of the RFM score sum on its own
+past["rfm_sum"] = past.r + past.f + past.m
+u, p_auc = stats.mannwhitneyu(past.loc[past.came_back, "rfm_sum"], past.loc[~past.came_back, "rfm_sum"])
+auc_rfm = u / (past.came_back.sum() * (~past.came_back).sum())
+print(f"R+F+M score sum as a ranker of 'came back': AUC = {auc_rfm:.3f}")
+val"""),
+    ("code", """\
+fig, ax = plt.subplots(figsize=(9, 4))
+v = val.sort_values("came_back_pct")
+cols = [ACCENT if s in ("Champions", "Loyal", "Cannot lose") else BAD if s in ("Lost", "Hibernating") else MUTED for s in v.index]
+ax.barh(v.index, v.came_back_pct, color=cols)
+for i, (r, n) in enumerate(zip(v.came_back_pct, v.customers)):
+    ax.text(r + .8, i, f"{r:.0f}%  (n={n:,})", va="center", fontsize=8)
+ax.xaxis.set_major_formatter(mtick.PercentFormatter(decimals=0)); ax.grid(axis="y", visible=False)
+ax.set_xlabel(f"ordered again {VSNAP} to {HORIZON_END}")
+ax.set_title(f"Segments set on 1 Sep 2011 ranked who came back: {val.loc['Champions', 'came_back_pct']:.0f}% of Champions, "
+             f"{val.loc['Lost', 'came_back_pct']:.0f}% of Lost", loc="left", fontsize=10)
+fig.tight_layout(); fig.savefig(IMG / "13_rfm_forward_validation.png"); plt.show()"""),
+    ("md", """\
+## 5. Segment migration: where did last year's segments go?
+
+Score customers at 1 Dec 2010 and again at 1 Dec 2011 with the same query, then join the two snapshots. The
+transition matrix shows how sticky each segment is, and where the next Champions come from."""),
+    ("code", 'show("05_segment_migration.sql")'),
+    ("code", """\
+con.register("rfm_before", run("03_rfm.sql", snapshot="2010-12-01"))
+con.register("rfm_after", rfm)
+mig = run("05_segment_migration.sql")
+n_before = con.execute("SELECT COUNT(*) FROM rfm_before").fetchall()[0][0]
+assert mig.customers.sum() == n_before   # every customer scored in 2010 is scored again in 2011
+mat = mig.pivot(index="segment_before", columns="segment_after", values="pct_of_before").reindex(index=order, columns=order).fillna(0)
+before_n = mig.groupby("segment_before").customers.sum().reindex(order)
+print(f"customers scored at both snapshots: {n_before:,}")
+stay = pd.Series({s: mat.loc[s, s] for s in order if s in mat.index and before_n.get(s, 0) > 0})
+print("share that stayed in the same segment:"); print(stay.dropna().to_string())
+src = mig[mig.segment_after == "Champions"].set_index("segment_before").customers
+print(f"\\nChampions at Dec 2011 who were already scored in Dec 2010: {src.sum():,}; their Dec 2010 segment:")
+print((100 * src / src.sum()).round(1).sort_values(ascending=False).to_string())
+champ_drop = mig[(mig.segment_before == "Champions") & mig.segment_after.isin(["Lost", "Hibernating", "At risk", "Cannot lose"])]
+print(f"\\nDec 2010 Champions that were lapsing a year later (At risk, Cannot lose, Hibernating, Lost): "
+      f"{champ_drop.customers.sum()} ({champ_drop.pct_of_before.sum():.1f}%)")
+mat.round(1)"""),
+    ("code", """\
+fig, ax = plt.subplots(figsize=(9, 6))
+m = mat.loc[[s for s in order if before_n.get(s, 0) > 0]]
+ax.imshow(m.values, cmap="Blues", vmin=0, vmax=70, aspect="auto")
+for i in range(m.shape[0]):
+    for j in range(m.shape[1]):
+        val_ = m.values[i, j]
+        if val_ >= .5:
+            ax.text(j, i, f"{val_:.0f}", ha="center", va="center", fontsize=8, color="white" if val_ > 40 else INK)
+ax.set_xticks(range(len(order)), order, rotation=35, ha="right", fontsize=8)
+ax.set_yticks(range(m.shape[0]), [f"{s} (n={before_n[s]:,})" for s in m.index], fontsize=8)
+ax.set_xlabel("segment at 1 Dec 2011"); ax.set_ylabel("segment at 1 Dec 2010"); ax.grid(False)
+ax.set_title(f"{stay['Champions']:.0f}% of Dec 2010 Champions were still Champions a year later", loc="left")
+fig.tight_layout(); fig.savefig(IMG / "14_segment_migration.png"); plt.show()"""),
+    ("md", """\
+## 6. Lapse relative to each customer's own rhythm
+
+Notebook 02 showed that regular customers each have their own rhythm. For customers with 4+ order-days at
+1 Sep 2011, the query divides days since the last order by the customer's own median gap and joins what happened
+in the next 99 days. Does "overdue against your own rhythm" beat a plain "days since last order"?"""),
+    ("code", 'show("04_gap_vs_rhythm.sql")'),
+    ("code", """\
+gr = run("04_gap_vs_rhythm.sql", snapshot=VSNAP, horizon=99)
+gr["band"] = pd.cut(gr.overdue_ratio, [0, 1, 2, 3, 5, np.inf], right=False,
+                    labels=["under 1x", "1-2x", "2-3x", "3-5x", "5x+"])
+tb = gr.groupby("band", observed=True).agg(customers=("customer_id", "size"),
+                                           median_days_since=("days_since_last", "median"),
+                                           came_back_pct=("ordered_in_horizon", "mean"))
+tb["came_back_pct"] = (100 * tb.came_back_pct).round(1)
+print(f"regular customers (4+ order-days) at {VSNAP}: {len(gr):,} | ordered in next 99 days: {gr.ordered_in_horizon.mean():.1%}")
+print(tb.to_string())
+def auc(score):   # probability a customer who did NOT come back has the higher score
+    u, _ = stats.mannwhitneyu(gr.loc[~gr.ordered_in_horizon, score], gr.loc[gr.ordered_in_horizon, score])
+    return u / ((~gr.ordered_in_horizon).sum() * gr.ordered_in_horizon.sum())
+auc_ratio, auc_days = auc("overdue_ratio"), auc("days_since_last")
+print(f"\\nAUC for 'did not come back': overdue ratio {auc_ratio:.3f} | days since last order {auc_days:.3f}")
+gr["silent_90"] = np.where(gr.days_since_last >= 90, "silent 90+ days", "ordered in last 90 days")
+gr["overdue_2x"] = np.where(gr.overdue_ratio >= 2, "2x+ own gap", "under 2x own gap")
+two = gr.pivot_table(index="silent_90", columns="overdue_2x", values="ordered_in_horizon", aggfunc=["mean", "size"])
+print(); print((100 * two["mean"]).round(1).to_string()); print(two["size"].to_string())
+sil = gr[gr.days_since_last >= 90]
+ct = pd.crosstab(sil.overdue_ratio >= 2, sil.ordered_in_horizon)
+chi2_s, p_s, _, _ = stats.chi2_contingency(ct)
+print(f"within the silent-90 group, 2x+ vs under 2x: chi2 = {chi2_s:.1f}, p = {p_s:.2g}")"""),
+    ("code", """\
+fig, ax = plt.subplots(figsize=(9, 3.6))
+ax.bar(tb.index.astype(str), tb.came_back_pct, color=[ACCENT, ACCENT, MUTED, BAD, BAD], width=.6)
+for i, (r, n, d) in enumerate(zip(tb.came_back_pct, tb.customers, tb.median_days_since)):
+    ax.text(i, r + 1.2, f"{r:.0f}%", ha="center", fontsize=9, weight="bold")
+    ax.text(i, 4, f"n={n}\\nmedian {d:.0f}d", ha="center", fontsize=7.5, color="white")
+ax.yaxis.set_major_formatter(mtick.PercentFormatter(decimals=0)); ax.grid(axis="x", visible=False)
+ax.set_xlabel(f"days since last order / customer's own median gap, at {VSNAP} (4+ order-days)")
+ax.set_ylabel("ordered in the next 99 days")
+ax.set_title("Return rates hold to about 3x a customer's usual gap, then fall away", loc="left")
+fig.tight_layout(); fig.savefig(IMG / "15_overdue_vs_own_rhythm.png"); plt.show()"""),
+    ("md", "## 7. Results (numbers from the cells above)"),
+    ("code", """\
+res = pd.Series({
+    "new customers in cohorts Jan 2010 - Nov 2011": f"{sizes.sum():,}",
+    "size-weighted retention, month 1 / 3 / 6 / 12": f"{avg[1]}% / {avg[3]}% / {avg[6]}% / {avg[12]}%",
+    "ordered again in months 1-6: Jan-May 2010 vs Jan-May 2011 cohorts": f"{rate_year[2010]}% vs {rate_year[2011]}% (p = {p_year:.2g})",
+    "net revenue per new customer, month 0 -> month 12": f"£{w0:,.0f} -> £{w12:,.0f}",
+    "Champions at 1 Dec 2011: customers / 12-month revenue": f"{seg.loc['Champions', 'customers_%']}% / {seg.loc['Champions', 'revenue_12m_%']}%",
+    "came back by 9 Dec 2011, by segment at 1 Sep: Champions / Lost": f"{val.loc['Champions', 'came_back_pct']}% / {val.loc['Lost', 'came_back_pct']}%",
+    "R+F+M sum, AUC for coming back": f"{auc_rfm:.3f}",
+    "Dec 2010 Champions still Champions a year later": f"{stay['Champions']:.1f}%",
+    "AUC (did not come back): overdue ratio vs days since last": f"{auc_ratio:.3f} vs {auc_days:.3f}",
+})
+res.to_frame("value")"""),
+    ("md", """\
+## What this means for the rest of the week
+
+- **Cohorts lose most customers in month 1 and then hold.** Size-weighted, 20.9% of a cohort orders in its second
+  month, still 18.4% in month 6, and month 12 jumps back to 18.4% from 13.9% in month 11: the annual Christmas
+  return shows up as a diagonal in the heatmap (Nov 2010 joiners: 25.1% active in Nov 2011).
+- **2011 cohorts look weaker than 2010 (53.5% vs 65.0% ordering again in months 1-6, p = 8.5e-07), but the 2010
+  cohorts are flattered by left-censored existing customers.** I will not claim acquisition quality fell.
+- **A new customer is worth 3.4x their first month by month 12** (£446 → £1,512 net, 11 cohorts with a full
+  year). That is the ceiling for what a second-order programme can spend per customer on Saturday.
+- **RFM separates the base sharply and it predicts.** Champions are 16.6% of customers and 69.9% of the last
+  12 months' revenue. Segments set on 1 Sep 2011 ranked who came back by 9 Dec (87.3% of Champions, 13.4% of
+  Lost); the R+F+M sum alone has an AUC of 0.801. That is the baseline Thursday's churn model must beat.
+- **Champions are fairly sticky; the middle is not.** 57.5% of Dec 2010 Champions were still Champions a year
+  later and 11.6% were lapsing. Of last year's Promising customers 43.8% are now Hibernating, and 30.1% of New
+  customers went Hibernating within the year: the second-order hurdle again.
+- **"Overdue against your own rhythm" is useful but not on its own.** Return rates hold up to about 3x a customer's
+  usual gap (73.1%) and then fall (38.4% at 5x+). As a single ranker it is weaker than plain days since the last
+  order (AUC 0.643 vs 0.709), because a long absolute gap already says a lot. Inside the 90-day-silent group it
+  adds information (47.3% vs 58.9% came back, p = 0.0051), so Thursday's model will use both."""),
+]
+
 
 def build(name: str, cells: list[tuple[str, str]]) -> None:
     nb = nbf.v4.new_notebook()
@@ -590,7 +930,7 @@ def build(name: str, cells: list[tuple[str, str]]) -> None:
     print("wrote", f"notebooks/{name}.ipynb")
 
 
-NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02}
+NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03}
 
 if __name__ == "__main__":
     filt = sys.argv[1] if len(sys.argv) > 1 else ""
