@@ -6,6 +6,7 @@ transactions** (UCI Online Retail II, Dec 2009 – Dec 2011) with Python, DuckDB
 
 > Status: **in progress** (week 3 of my weekly portfolio plan, 7–13 Dec 2026). Day 1: problem, data
 > download, data-quality pipeline and data dictionary. Day 2: exploratory analysis and first findings.
+> Day 3: SQL deep-dive (cohorts, revenue retention, RFM, segment migration, lapse vs own rhythm).
 
 ## The business problem
 
@@ -113,6 +114,59 @@ What this changes for the rest of the week:
 
 Other charts: [Lorenz curve](images/05_revenue_lorenz.png),
 [first-order value vs reorder](images/09_first_order_value_vs_reorder.png).
+
+## Day 3: SQL deep-dive
+
+Six DuckDB queries in [`sql/`](sql), run and checked in notebook [03_sql_deep_dive](notebooks/03_sql_deep_dive.ipynb).
+Each result is tied back to the clean tables with an assert (customer counts, order counts and £) before it is charted.
+
+| Query | What it answers | SQL techniques |
+|---|---|---|
+| [00_order_days](sql/00_order_days.sql) | One row per customer per order-day, with visit number, gap and cohort | `ROW_NUMBER`, `LAG`, `MIN() OVER`, named `WINDOW` |
+| [01_cohort_retention](sql/01_cohort_retention.sql) | Share of each monthly cohort active k months later | CTEs, `date_diff('month')`, `FIRST_VALUE` as the denominator |
+| [02_revenue_retention](sql/02_revenue_retention.sql) | Cumulative net revenue per new customer by month | zero-filled grid with `range()`, running `SUM() OVER` |
+| [03_rfm](sql/03_rfm.sql) | RFM scores and segments at any snapshot date | parameters (`$snapshot`), `FILTER`, tie-safe `PERCENT_RANK` scores |
+| [04_gap_vs_rhythm](sql/04_gap_vs_rhythm.sql) | Days since last order ÷ the customer's own median gap, with the next 99 days as outcome | `MEDIAN`, forward-looking join |
+| [05_segment_migration](sql/05_segment_migration.sql) | Where Dec 2010 segments were a year later | joining two snapshots, `SUM(COUNT(*)) OVER (PARTITION BY …)` |
+
+| Finding | Number |
+|---|---:|
+| New customers in cohorts Jan 2010 – Nov 2011 | 4,861 |
+| Size-weighted retention, month 1 / 3 / 6 / 11 / 12 | 20.9% / 21.1% / 18.4% / 13.9% / 18.4% |
+| Ordered again in months 1–6: Jan–May 2010 vs Jan–May 2011 cohorts | 65.0% vs 53.5% (p = 8.5e-07), see caveat |
+| Net revenue per new customer, month 0 → month 12 (11 cohorts) | £446 → £1,512 (3.4×) |
+| Champions at 1 Dec 2011: share of customers / of last-12-month revenue | 16.6% / 69.9% |
+| Segments at 1 Sep 2011 who ordered by 9 Dec: Champions / Loyal / Hibernating / Lost | 87.3% / 62.1% / 27.3% / 13.4% |
+| R + F + M score sum as a ranker of coming back (out of time) | AUC 0.801 |
+| Dec 2010 Champions still Champions a year later / lapsing | 57.5% / 11.6% |
+| Dec 2010 New customers who were Hibernating or Lost a year later | 30.1% + 21.2% |
+| Regular customers who came back in 99 days, by days since last ÷ own gap: under 1× / 2–3× / 5×+ | 77.4% / 73.1% / 38.4% |
+| AUC for not coming back: overdue ratio vs plain days since last order | 0.643 vs 0.709 |
+
+![Cohort retention heatmap](images/10_cohort_retention_heatmap.png)
+
+![RFM segments](images/12_rfm_segments.png)
+
+![Out-of-time check of RFM segments](images/13_rfm_forward_validation.png)
+
+![Segment migration](images/14_segment_migration.png)
+
+What this changes:
+
+- **The annual return is visible in the cohorts.** Retention drifts from 20.9% in month 1 to 13.9% in month 11, then
+  jumps to 18.4% in month 12 as last year's Christmas buyers come back (Nov 2010 joiners: 25.1% in Nov 2011).
+- **I am not claiming 2011 cohorts are worse.** The 2010 cohorts include customers who bought before Dec 2009 and
+  only look new because the data starts there (left-censoring), which flatters 2010. The gap is an upper bound.
+- **A second-order programme has room to spend.** A new customer is worth £1,512 net by month 12 against £446 in
+  their first month, and 30.1% of last year's New customers were Hibernating a year later.
+- **RFM is a strong baseline.** Scored on 1 Sep 2011, it ranked who came back over the next 99 days with AUC 0.801.
+  Thursday's churn model has to beat that to be worth its complexity.
+- **Own-rhythm lapse adds to recency, it does not replace it.** On its own it ranks worse than days since the last
+  order (0.643 vs 0.709), but among customers silent for 90+ days those past 2× their usual gap came back less
+  (47.3% vs 58.9%, p = 0.0051). Both go into Thursday's model.
+
+Other charts: [cumulative revenue per customer](images/11_cumulative_revenue_per_customer.png),
+[overdue vs own rhythm](images/15_overdue_vs_own_rhythm.png).
 
 ## Plan for the week
 
