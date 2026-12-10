@@ -7,6 +7,7 @@ transactions** (UCI Online Retail II, Dec 2009 – Dec 2011) with Python, DuckDB
 > Status: **in progress** (week 3 of my weekly portfolio plan, 7–13 Dec 2026). Day 1: problem, data
 > download, data-quality pipeline and data dictionary. Day 2: exploratory analysis and first findings.
 > Day 3: SQL deep-dive (cohorts, revenue retention, RFM, segment migration, lapse vs own rhythm).
+> Day 4: churn-signal model with out-of-time validation and a ranked risk list.
 
 ## The business problem
 
@@ -167,6 +168,67 @@ What this changes:
 
 Other charts: [cumulative revenue per customer](images/11_cumulative_revenue_per_customer.png),
 [overdue vs own rhythm](images/15_overdue_vs_own_rhythm.png).
+
+## Day 4: churn-signal model with out-of-time validation
+
+Notebook [04_churn_model](notebooks/04_churn_model.ipynb), features in
+[`sql/06_churn_features.sql`](sql/06_churn_features.sql). The question: can a model beat the RFM score the CRM
+team already has at predicting who will **not order in the next 99 days**?
+
+**Design.** One row per customer per monthly snapshot (Jul 2010 – Sep 2011, 15 snapshots). Features are
+point-in-time: gross value at the time of the order, returns dated by their credit note (net value would already
+include £15,435 of returns credited after the 1 Sep 2011 snapshot, 3.5%), the customer's own median gap and how
+overdue they are against it, Christmas share of past buying, and one calendar feature (days of Sep–Nov ahead).
+A **purge gap** keeps training labels in the past: a snapshot can train a model tested at date *t* only if its
+99-day outcome window closed before *t*. Settings and the model family were chosen on a validation snapshot
+(1 May 2011); the test snapshot (1 Sep 2011, the same window as Day 3's RFM check) was scored once.
+
+| Out of time, 1 Sep → 9 Dec 2011 | Everyone (5,216, 55.3% churn) | Active in last 12 months (4,316, 48.2% churn) |
+|---|---:|---:|
+| Days since last order | 0.766 | 0.712 |
+| RFM score sum (Day 3) | 0.801 | 0.765 |
+| Gradient-boosted trees | 0.801 | 0.763 |
+| **Logistic regression (chosen on validation)** | **0.806** | **0.771** |
+| Logistic regression minus RFM, paired bootstrap 95% CI | +0.005 (+0.002 to +0.009) | +0.006 (+0.000 to +0.011) |
+
+AUC for "did not order in the window"; 2,000 paired bootstrap resamples of test customers.
+
+| Riskiest 20% of active customers (863) | Churners caught | Churners' 12-month spend caught |
+|---|---:|---:|
+| RFM score sum | 31.2% | 9.0% |
+| Logistic regression, risk alone | 31.6% | 10.8% |
+| RFM churn rate × 12-month spend | 13.2% | 45.6% |
+| **Model risk × 12-month spend** | 18.5% | **48.9%** |
+
+![Out-of-time ROC](images/16_churn_model_roc.png)
+
+![Gains by churners and by spend](images/19_churn_gains.png)
+
+![Churn drivers](images/18_churn_drivers.png)
+
+![Calibration](images/17_churn_calibration.png)
+
+What this changes:
+
+- **RFM was already most of the answer.** Fifteen features add +0.006 AUC among active customers, and the riskiest
+  20% contain 31.6% of churners against RFM's 31.2%. Measurable, but not worth a black box on its own; the trees
+  model did not beat RFM at all.
+- **The model earns its place by ranking money.** The riskiest customers are small accounts, so a risk-only list
+  reaches 10.8% of the spend at risk. Ranking by risk × 12-month spend reaches 48.9% with the same number of calls.
+  Saturday's win-back list uses that ranking.
+- **Frequency and rhythm carry the signal.** Shuffling lifetime order-days costs 0.073 AUC and 12-month order-days
+  0.032; being overdue against your own rhythm raises the odds of churn ×1.36 per SD. Plain recency adds nothing
+  once these are known.
+- **The ranking travels across time; the level does not.** For the gift-season test window the model predicted
+  44.2% churn and 55.3% happened, because the one earlier season it could learn from (autumn 2010) had low churn.
+  Off-season (1 May 2011 validation) it was 67.4% vs 63.4%. Seasonal windows are sized on observed churn by risk
+  decile ([`data/model/calibration_test_2011-09-01.csv`](data/model/calibration_test_2011-09-01.csv)).
+
+**Output:** [`data/model/churn_risk_2011-12-10.csv`](data/model/churn_risk_2011-12-10.csv), the 4,250 customers who
+ordered in the last 12 months, scored on 10 Dec 2011 (the day after the last transaction) by a model refit on every
+snapshot whose window had closed, with risk band, RFM segment and expected spend lost. The top 20% by risk × spend
+(850 customers) hold 47.1% of the expected spend lost; most are Champions (291) and Loyal (252) customers, so the
+win-back programme is about protecting large accounts, not chasing the Hibernating tail.
 
 ## Plan for the week
 
