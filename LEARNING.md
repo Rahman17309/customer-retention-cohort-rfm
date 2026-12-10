@@ -218,3 +218,78 @@ decides the weights, judged on out-of-time data.
 A: They can be reviewed in a diff, run by a scheduler or a BI tool without Python, and reused with parameters (the
 RFM query runs at three snapshot dates unchanged). The notebook only runs them, checks the results tie out and
 charts them.
+
+## Day 4 (Thu 10 Dec 2026) — churn-signal model with out-of-time validation
+
+### What I did
+- Wrote `sql/06_churn_features.sql`: 15 point-in-time features per customer at any snapshot date (recency, tenure,
+  order-days over 90 / 365 days / lifetime, gross spend, basket, products per order, own median gap and overdue
+  ratio, returns dated by credit note, Christmas share, UK flag, and the Sep–Nov days ahead) plus a 99-day outcome.
+- Built a panel of 15 monthly snapshots (Jul 2010 – Sep 2011) and two purged out-of-time folds: validation at
+  1 May 2011 (train on 7 snapshots), test at 1 Sep 2011 (train on 11 snapshots, 43,684 rows).
+- Compared two baselines (days since last order, the Day 3 RFM score sum) with a logistic regression and
+  gradient-boosted trees; picked settings and the model family on validation only (logistic regression, 0.8125 vs
+  0.8085), then scored the test once.
+- Measured AUC with paired bootstrap CIs, PR-AUC, Brier score, calibration by decile, permutation importance,
+  odds ratios, and gains by customers and by spend. Ran an ablation of the calendar feature.
+- Refit on every closed snapshot and scored the 4,250 active customers on 10 Dec 2011 into
+  `data/model/churn_risk_2011-12-10.csv`.
+
+### Key concepts
+- **Point-in-time features.** A feature must use only what was known on the snapshot date. Net order value
+  subtracts returns that may be credited later: at 1 Sep 2011, £15,435 (3.5%) of returns against earlier purchases
+  came after the snapshot. Using gross value and dating returns by the credit note removes that look-ahead.
+- **Purge gap.** With overlapping outcome windows, a snapshot from 1 Jun 2011 has labels that run into Sep 2011. If it
+  trains a model tested on 1 Sep, the model has seen part of the test period. Rule: train only on snapshots whose
+  window closed before the test date (Jun–Aug 2011 snapshots were left out of the test fold).
+- **Choose on validation, test once.** Both the settings and the model family were chosen on 1 May 2011. Trees
+  looked better on one test cut in an earlier run; switching to them because of that would be selecting on test.
+- **Paired bootstrap for "does it beat the baseline?"** Resampling customers and scoring both rankings on the same
+  resample gives a CI for the difference (+0.006, 0.000 to 0.011), which is much tighter than comparing two
+  separate CIs that overlap.
+- **Discrimination vs calibration.** AUC says the order is right; calibration says the percentages are right. The
+  model ranked the gift-season window well but predicted 44.2% churn against 55.3% observed.
+- **Seasonality from one season is not learnable.** With two years of data there is one earlier autumn. The calendar
+  feature fitted it (low churn in autumn 2010) and over-applied it to 2011; removing it flipped the error to +8.8
+  points (64.1% predicted). The honest fix is to size seasonal windows on observed rates by decile.
+- **Rank by expected loss, not by risk.** The riskiest customers are small. Risk × 12-month spend reaches 48.9% of
+  the spend at risk in the top 20%, against 10.8% for risk alone.
+- **Permutation importance with correlated features.** Recency looks useless (0.000) only because tenure,
+  frequency and the overdue ratio carry the same information; on its own it ranks with AUC 0.712. Importance
+  describes this model, not causation.
+
+### Interview Q&A
+
+**Q: Your churn model only beats RFM by 0.006 AUC. Was it worth building?**
+A: As a ranking of people, barely, and I would say so. The paired bootstrap CI is 0.000 to 0.011, and the riskiest
+20% contain 31.6% of churners against 31.2% for RFM. Its value is elsewhere: it gives a probability, so I can rank
+by expected spend lost, and that list reaches 48.9% of the spend at risk with the same number of calls. RFM ranks
+by score, not money, and reaches 9.0%. I would keep RFM for segment language and use the model for the call list.
+
+**Q: How did you validate a churn model on two years of data?**
+A: Out of time, not with a random split. Monthly snapshots form a panel; the model is trained on snapshots whose
+99-day outcome window had already closed before the test date, tuned on a validation snapshot (1 May 2011), and
+scored once on 1 Sep 2011. A random split would put the same customer's March and April rows on both sides and
+let future behaviour leak into training.
+
+**Q: What is leakage, and where did you find it here?**
+A: Any information in a feature that would not have been available at prediction time. Two places: net order value
+already subtracts returns credited after the snapshot (3.5% of returns at 1 Sep 2011), and overlapping label
+windows between training and test snapshots. I used gross value with returns dated by credit note, and a purge gap.
+
+**Q: The model's predicted churn was 11 points below actual. What do you do?**
+A: Check whether it is a ranking or a level problem. Deciles were still in order (6.7% observed churn in the lowest
+decile, 91.8% in the highest), so the ranking holds and the level is off. The cause was seasonality learned from a
+single earlier season. I would not use those raw probabilities to size money for a gift-season window; I would use
+the observed churn rate per risk decile from the last comparable window, and recalibrate once another season exists.
+
+**Q: Why logistic regression over gradient boosting?**
+A: It won on validation (0.8125 vs 0.8085) and on test (0.771 vs 0.763 among active customers), and it is easier to
+explain: odds ratios per standard deviation, such as ×1.36 for being further overdue against your own rhythm. With
+tabular behavioural features and a few strong monotonic signals, a regularised linear model on log features is
+often as good as trees.
+
+**Q: Which features drive churn?**
+A: How often the customer has ordered (lifetime and 12-month order-days), then tenure and how overdue they are
+against their own usual gap. Shuffling lifetime order-days drops AUC by 0.073. Days since last order matters on its
+own but adds nothing once those are in the model, because they already contain it.
