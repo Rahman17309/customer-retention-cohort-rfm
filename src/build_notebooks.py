@@ -921,6 +921,433 @@ res.to_frame("value")"""),
 ]
 
 
+NB04 = [
+    ("md", """\
+# 04 · Churn-signal model with out-of-time validation
+
+**Question for this notebook:** which observable behaviours warn that a customer will not order in the next
+99 days, and can a model built on them rank customers better than the RFM score the CRM team already has?
+
+Design, decided before looking at test results:
+
+- **Unit and label.** One row per customer per snapshot date. `churned` = no counted order-day from the snapshot
+  to 99 days later (inclusive), the same window as notebook 03's segment check (1 Sep → 9 Dec 2011).
+- **Point-in-time features only** ([`sql/06_churn_features.sql`](../sql/06_churn_features.sql)): money is gross
+  product value at the time of the order and returns are dated by their credit note, so nothing after the
+  snapshot leaks in.
+- **Out-of-time, with a purge gap.** Monthly snapshots from Jul 2010. A model may only train on snapshots whose
+  99-day outcome window has *closed* before the date it is tested on. Model choices are made on a validation
+  snapshot (1 May 2011); the test snapshot (1 Sep 2011) is scored once, at the end.
+- **Baselines to beat:** days since last order, and the R+F+M score sum from notebook 03 (AUC 0.801 for
+  coming back on the same population and window)."""),
+    ("code", SETUP + """
+import numpy as np
+from scipy import stats
+from IPython.display import Markdown, display
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.inspection import permutation_importance
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score, roc_curve
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
+SQL, MODEL = ROOT / "sql", ROOT / "data/model"
+MODEL.mkdir(exist_ok=True)
+def sql_text(name):
+    return (SQL / name).read_text()
+def show(name):
+    display(Markdown(f"`sql/{name}`\\n```sql\\n{sql_text(name)}\\n```"))
+def run(name, **params):
+    return con.execute(sql_text(name), params).df() if params else con.sql(sql_text(name)).df()
+con.execute(sql_text("00_order_days.sql"))
+HORIZON, VAL_SNAP, TEST_SNAP, SCORE_SNAP = 99, pd.Timestamp("2011-05-01"), pd.Timestamp("2011-09-01"), pd.Timestamp("2011-12-10")
+SEED = 42"""),
+    ("md", """\
+## 1. Features at a snapshot
+
+Behaviour the CRM team can see on the snapshot date: recency, tenure, frequency over 90 days, 365 days and
+lifetime, spend and basket size, products per order, the customer's own median gap and how overdue they are
+against it (4+ order-days only), returns, the Christmas (Sep–Dec) share of past order-days, and UK vs abroad.
+One calendar feature, `peak_days_ahead` (how many of the next 99 days fall in Sep–Nov), is known in advance and
+lets the model learn that the same customer is more likely to order when the gift season is ahead."""),
+    ("code", 'show("06_churn_features.sql")'),
+    ("code", '''\
+test_raw = run("06_churn_features.sql", snapshot=str(TEST_SNAP.date()), horizon=HORIZON)
+# tie-outs against the clean tables
+n_before = con.execute(f"SELECT COUNT(DISTINCT customer_id) FROM order_days WHERE day < '{TEST_SNAP.date()}'").fetchall()[0][0]
+g365 = con.execute(f"""SELECT SUM(gross_value) FROM orders WHERE counts_as_order AND customer_id IS NOT NULL
+                       AND invoice_ts >= TIMESTAMP '{TEST_SNAP}' - INTERVAL 365 DAY AND invoice_ts < TIMESTAMP '{TEST_SNAP}'""").fetchall()[0][0]
+back = con.execute(f"""SELECT COUNT(DISTINCT customer_id) FROM order_days
+                       WHERE day BETWEEN '{TEST_SNAP.date()}' AND DATE '{TEST_SNAP.date()}' + INTERVAL {HORIZON} DAY
+                         AND customer_id IN (SELECT customer_id FROM order_days WHERE day < '{TEST_SNAP.date()}')""").fetchall()[0][0]
+assert len(test_raw) == n_before and test_raw.customer_id.is_unique
+assert abs(test_raw.gross_365.sum() - g365) < 0.01
+assert (~test_raw.churned).sum() == back
+print(f"test snapshot {TEST_SNAP.date()}: {len(test_raw):,} customers (ties to order_days), "
+      f"12-month gross £{g365:,.0f} (ties to orders), {back:,} ordered by {(TEST_SNAP + pd.Timedelta(days=HORIZON)).date()}")
+print(f"churn rate (no order in the window): {test_raw.churned.mean():.1%}")
+
+# How big is the look-ahead that point-in-time features avoid? Returns on pre-snapshot purchases, by credit-note date.
+la = con.execute(f"""
+SELECT SUM(-l.line_value) FILTER (WHERE l.invoice_ts <  TIMESTAMP '{TEST_SNAP}') AS returned_before,
+       SUM(-l.line_value) FILTER (WHERE l.invoice_ts >= TIMESTAMP '{TEST_SNAP}') AS returned_after
+FROM lines l JOIN orders o ON o.invoice = l.matched_invoice
+WHERE l.is_cancellation AND l.line_type = 'product' AND o.invoice_ts < TIMESTAMP '{TEST_SNAP}'
+""").df().iloc[0]
+print(f"returns against purchases made before {TEST_SNAP.date()}: £{la.returned_before:,.0f} credited before it, "
+      f"£{la.returned_after:,.0f} after it ({la.returned_after / (la.returned_before + la.returned_after):.1%}): "
+      "net value at the snapshot would already include those later returns")'''),
+    ("md", """\
+## 2. A panel of monthly snapshots and the out-of-time folds
+
+Each snapshot scores everyone who has ordered before it. A purge gap keeps every training label strictly in the
+past of the date being predicted: snapshot *s* can train a model tested at *t* only if *s* + 99 days < *t*."""),
+    ("code", '''\
+snaps = pd.date_range("2010-07-01", "2011-09-01", freq="MS")
+panel = pd.concat([run("06_churn_features.sql", snapshot=str(s.date()), horizon=HORIZON) for s in snaps], ignore_index=True)
+panel["snapshot"] = pd.to_datetime(panel["snapshot"])
+assert panel.groupby("snapshot").customer_id.apply(lambda s: s.is_unique).all()
+closes = panel.snapshot + pd.Timedelta(days=HORIZON)
+FOLDS = {"validation": (closes < VAL_SNAP, panel.snapshot == VAL_SNAP),
+         "test":       (closes < TEST_SNAP, panel.snapshot == TEST_SNAP)}
+summary = panel.groupby("snapshot").agg(customers=("customer_id", "size"), churn_rate=("churned", "mean"))
+summary["churn_rate"] = (100 * summary.churn_rate).round(1)
+summary["role"] = ["test" if s == TEST_SNAP else "validation" if s == VAL_SNAP else
+                   "train (both folds)" if s + pd.Timedelta(days=HORIZON) < VAL_SNAP else
+                   "train (test fold)" if s + pd.Timedelta(days=HORIZON) < TEST_SNAP else "not used (window overlaps test)"
+                   for s in summary.index]
+summary.index = summary.index.strftime("%d %b %Y")
+for k, (tr, te) in FOLDS.items():
+    print(f"{k:>10} fold: train {tr.sum():,} rows from {panel[tr].snapshot.nunique()} snapshots "
+          f"(last {panel[tr].snapshot.max():%d %b %Y}), evaluate {te.sum():,} customers at {panel[te].snapshot.iloc[0]:%d %b %Y}")
+summary'''),
+    ("md", """\
+## 3. Two models and how they were chosen
+
+- **Logistic regression**: log-transformed counts and money, a flag for customers without a stable rhythm
+  (fewer than 4 order-days) instead of dropping them, standardised, L2-penalised. Readable as odds ratios.
+- **Gradient-boosted trees** (`HistGradientBoostingClassifier`): raw features with missing values handled
+  natively, so it can find thresholds and interactions such as "long gap *and* Christmas buyer".
+
+Settings are chosen on the validation fold only."""),
+    ("code", '''\
+FEATURES = ["recency_days", "tenure_days", "order_days_life", "order_days_90", "order_days_365", "gross_365",
+            "gross_life", "basket_365", "products_per_order", "median_gap", "overdue_ratio", "return_rate_365",
+            "q4_share", "peak_days_ahead", "is_uk"]
+LOG = ["recency_days", "tenure_days", "order_days_life", "order_days_90", "order_days_365", "gross_365",
+       "gross_life", "basket_365", "products_per_order", "median_gap", "overdue_ratio"]
+panel["return_rate_365"] = panel.return_rate_365.clip(upper=1)   # returns of pre-window purchases can exceed 12-month spend
+panel["is_uk"] = panel.is_uk.astype(float)
+
+def logit_frame(X):
+    X = X.copy()
+    X["no_rhythm"] = X.overdue_ratio.isna().astype(float)
+    X["no_spend_365"] = X.basket_365.isna().astype(float)
+    for c in LOG:
+        X[c] = np.log1p(X[c].astype(float))
+    return X.fillna(0)            # filled values are absorbed by the two flags
+
+def make_model(kind, **kw):
+    if kind == "logit":
+        return make_pipeline(FunctionTransformer(logit_frame), StandardScaler(), LogisticRegression(max_iter=2000, **kw))
+    return HistGradientBoostingClassifier(random_state=0, **kw)
+
+GRID = {"logit": [{"C": c} for c in (0.01, 0.1, 1.0)],
+        "trees": [{"learning_rate": .05, "max_iter": n, "max_leaf_nodes": l, "min_samples_leaf": 50}
+                  for n in (150, 400) for l in (8, 31)]}
+tr, va = FOLDS["validation"]
+y = panel.churned.astype(int)
+rows = []
+for kind, params in GRID.items():
+    for p in params:
+        m = make_model(kind, **p).fit(panel.loc[tr, FEATURES], y[tr])
+        rows.append({"model": kind, "params": str(p).replace("'", ""),
+                     "validation_auc": roc_auc_score(y[va], m.predict_proba(panel.loc[va, FEATURES])[:, 1])})
+sel = pd.DataFrame(rows)
+best = {k: GRID[k][int(sel[sel.model == k].validation_auc.values.argmax())] for k in GRID}
+best_val = sel.groupby("model").validation_auc.max()
+CHOSEN = best_val.idxmax()                      # the model family is picked on validation too, not on test
+NAME = {"logit": "logistic regression", "trees": "gradient-boosted trees"}
+print("best settings per family:", best)
+print(f"chosen model: {NAME[CHOSEN]} (validation AUC {best_val[CHOSEN]:.4f} vs {best_val.drop(CHOSEN).iloc[0]:.4f})")
+sel.round(4)'''),
+    ("md", """\
+## 4. The test: 1 Sep 2011, scored once
+
+Refit the chosen settings on every snapshot whose window closed before 1 Sep 2011, then score the test snapshot.
+AUC uncertainty comes from 2,000 bootstrap resamples of test customers; differences against RFM are paired (the
+same resample for both scores), which is what a "does the model beat RFM?" question needs."""),
+    ("code", '''\
+tr, te = FOLDS["test"]
+test = panel[te].copy()
+rfm_t = run("03_rfm.sql", snapshot=str(TEST_SNAP.date()))
+test = test.merge(rfm_t[["customer_id", "r", "f", "m", "segment"]], on="customer_id", validate="1:1")
+assert len(test) == len(test_raw)
+models = {k: make_model(k, **best[k]).fit(panel.loc[tr, FEATURES], y[tr]) for k in GRID}
+SCORES = {"days since last order": test.recency_days.values,
+          "RFM score sum (notebook 03)": -(test.r + test.f + test.m).values,
+          "logistic regression": models["logit"].predict_proba(test[FEATURES])[:, 1],
+          "gradient-boosted trees": models["trees"].predict_proba(test[FEATURES])[:, 1]}
+for k in GRID:
+    test[f"p_{k}"] = SCORES[NAME[k]]
+test["p"] = test[f"p_{CHOSEN}"]
+yt = test.churned.astype(int).values
+assert abs((1 - roc_auc_score(yt, SCORES["RFM score sum (notebook 03)"])) - (1 - 0.801)) < 0.001  # same AUC as notebook 03
+
+rng = np.random.default_rng(SEED)
+def boot_auc(mask, n=2000):
+    idx = np.flatnonzero(mask); yy = yt[idx]
+    out = {k: [] for k in SCORES}
+    for _ in range(n):
+        b = rng.choice(len(idx), len(idx))
+        if yy[b].min() == yy[b].max(): continue
+        for k, s in SCORES.items():
+            out[k].append(roc_auc_score(yy[b], s[idx][b]))
+    return pd.DataFrame(out)
+
+def table(mask, label):
+    bs = boot_auc(mask)
+    t = pd.DataFrame({k: {"AUC": roc_auc_score(yt[mask], s[mask]),
+                          "95% CI": f"{bs[k].quantile(.025):.3f}-{bs[k].quantile(.975):.3f}",
+                          "PR-AUC": average_precision_score(yt[mask], s[mask])} for k, s in SCORES.items()}).T
+    d = bs.sub(bs["RFM score sum (notebook 03)"], axis=0)
+    t["vs RFM (paired)"] = [f"{d[k].mean():+.3f} [{d[k].quantile(.025):+.3f}, {d[k].quantile(.975):+.3f}]" for k in SCORES]
+    print(f"{label}: {mask.sum():,} customers, churn rate {yt[mask].mean():.1%}")
+    return t, bs
+
+all_mask = np.ones(len(test), bool)
+act_mask = (test.order_days_365 > 0).values
+t_all, bs_all = table(all_mask, "everyone who had ordered before 1 Sep 2011")
+display(t_all.round(3))
+t_act, bs_act = table(act_mask, "customers who ordered in the 12 months before 1 Sep 2011")
+display(t_act.round(3))
+brier = {k: brier_score_loss(yt, test[f"p_{k}"]) for k in GRID}
+print("Brier score (lower is better):", {k: round(v, 4) for k, v in brier.items()},
+      f"| always predicting the base rate: {brier_score_loss(yt, np.full(len(yt), yt.mean())):.4f}")'''),
+    ("code", '''\
+fig, axes = plt.subplots(1, 2, figsize=(10, 4.4), sharey=True)
+cols = {"days since last order": MUTED, "RFM score sum (notebook 03)": INK, NAME[CHOSEN]: ACCENT,
+        NAME[{"logit": "trees", "trees": "logit"}[CHOSEN]]: "#93c5fd"}
+for ax, mask, t, ttl in [(axes[0], all_mask, t_all, "everyone ordered before 1 Sep"),
+                         (axes[1], act_mask, t_act, "ordered in the last 12 months")]:
+    for k, s in SCORES.items():
+        fpr, tpr, _ = roc_curve(yt[mask], s[mask])
+        ax.plot(fpr, tpr, color=cols[k], lw=2 if k == NAME[CHOSEN] else 1.2,
+                label=f"{k}  {t.loc[k, 'AUC']:.3f}")
+    ax.plot([0, 1], [0, 1], ls=":", color=MUTED, lw=.8)
+    ax.set_title(f"{ttl} (n={mask.sum():,})", fontsize=9, loc="left")
+    ax.set_xlabel("false alarm rate (came back, flagged)"); ax.legend(frameon=False, fontsize=7.5, loc="lower right")
+axes[0].set_ylabel("churners caught")
+g, r = t_act.loc[NAME[CHOSEN], "AUC"], t_act.loc["RFM score sum (notebook 03)", "AUC"]
+fig.suptitle(f"Out of time, {len(FEATURES)} features barely beat the 3-score RFM sum (active customers: {g:.3f} vs {r:.3f})",
+             x=.01, ha="left", fontsize=11)
+fig.tight_layout(); fig.savefig(IMG / "16_churn_model_roc.png"); plt.show()'''),
+    ("md", """\
+## 5. Are the probabilities honest? Calibration on the test snapshot
+
+Ranking is what a call list needs, but Saturday's £ sizing will use the probabilities themselves. Compare
+predicted and observed churn by decile of predicted risk."""),
+    ("code", '''\
+test["decile"] = pd.qcut(test.p.rank(method="first"), 10, labels=range(1, 11))
+cal = test.groupby("decile", observed=True).agg(customers=("customer_id", "size"), predicted=("p", "mean"),
+                                                observed=("churned", "mean"))
+cal[["predicted", "observed"]] = (100 * cal[["predicted", "observed"]]).round(1)
+train_rate = y[tr].mean()
+print(f"churn rate in the training snapshots {train_rate:.1%} | test actual {yt.mean():.1%} | "
+      f"test mean predicted: {NAME[CHOSEN]} {test.p.mean():.1%}")
+print(f"largest gap between predicted and observed decile: {(cal.predicted - cal.observed).abs().max():.1f} points")
+cal.to_csv(MODEL / "calibration_test_2011-09-01.csv")
+trv, vav = FOLDS["validation"]
+pv = make_model(CHOSEN, **best[CHOSEN]).fit(panel.loc[trv, FEATURES], y[trv]).predict_proba(panel.loc[vav, FEATURES])[:, 1]
+print(f"off-season check, validation snapshot {VAL_SNAP.date()} (no gift season ahead): "
+      f"predicted {pv.mean():.1%} vs observed {y[vav].mean():.1%}")
+cal'''),
+    ("code", '''\
+fig, ax = plt.subplots(figsize=(6.4, 4.6))
+ax.plot([0, 100], [0, 100], ls=":", color=MUTED, lw=.8)
+ax.plot(cal.predicted, cal.observed, "o-", color=ACCENT, label=NAME[CHOSEN])
+for d, (p, o) in cal[["predicted", "observed"]].iterrows():
+    if d in (1, 5, 10): ax.annotate(f"decile {d}", (p, o), textcoords="offset points", xytext=(6, -10), fontsize=7.5)
+ax.xaxis.set_major_formatter(mtick.PercentFormatter(decimals=0)); ax.yaxis.set_major_formatter(mtick.PercentFormatter(decimals=0))
+ax.set_xlabel("predicted churn (mean in decile)"); ax.set_ylabel("observed churn, 1 Sep - 9 Dec 2011")
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+ax.set_title(f"The ranking holds but the level is off: predicted {test.p.mean():.0%}, observed {yt.mean():.0%}",
+             loc="left", fontsize=10)
+fig.tight_layout(); fig.savefig(IMG / "17_churn_calibration.png"); plt.show()'''),
+    ("md", """\
+**Why is the level off? Seasonality learned from a single season.** The test window (1 Sep – 9 Dec) is the gift
+peak. The only earlier peak the model can learn from is autumn 2010, when churn was unusually low (39.7% at the
+1 Sep 2010 snapshot). Refitting without the calendar feature shows the trade-off: ranking barely moves, the
+level error flips sign."""),
+    ("code", '''\
+NO_CAL = [c for c in FEATURES if c != "peak_days_ahead"]
+abl = {}
+for label, feats in [("with peak_days_ahead", FEATURES), ("without", NO_CAL)]:
+    m = make_model(CHOSEN, **best[CHOSEN]).fit(panel.loc[tr, feats], y[tr])
+    p_ = m.predict_proba(test[feats])[:, 1]
+    abl[label] = {"AUC everyone": roc_auc_score(yt, p_), "AUC active": roc_auc_score(yt[act_mask], p_[act_mask]),
+                  "mean predicted %": 100 * p_.mean(), "observed %": 100 * yt.mean()}
+abl = pd.DataFrame(abl).T.round(3)
+print(f"{NAME[CHOSEN]}, test snapshot {TEST_SNAP.date()}")
+abl'''),
+    ("md", """\
+With one year of history the seasonal *level* cannot be pinned down for windows that run into the gift season.
+Off-season (the 1 May validation snapshot above) the level was much closer. The list scored below covers
+10 Dec 2011 – 18 Mar 2012, an off-season window, so its probabilities are usable for sizing; any window that
+includes Sep–Nov should be sized on the observed rates by decile (`data/model/calibration_test_2011-09-01.csv`)."""),
+    ("md", """\
+## 6. What drives the risk?
+
+Two views that should agree: permutation importance on the test snapshot (how much AUC drops when one feature
+is shuffled, among active customers where the decision matters) and the logistic regression's odds ratios per
+one standard deviation of each (logged) feature."""),
+    ("code", '''\
+act = test[act_mask]
+pi = permutation_importance(models[CHOSEN], act[FEATURES], act.churned.astype(int), scoring="roc_auc",
+                            n_repeats=20, random_state=SEED)
+imp = pd.DataFrame({"auc_drop": pi.importances_mean, "sd": pi.importances_std}, index=FEATURES).sort_values("auc_drop", ascending=False)
+lr = models["logit"][-1]
+names = list(logit_frame(panel.loc[tr, FEATURES].head()).columns)
+odds = pd.Series(np.exp(lr.coef_[0]), index=names).rename("odds_ratio_per_sd")
+imp = imp.join(odds)
+imp.round(4)'''),
+    ("code", '''\
+fig, ax = plt.subplots(figsize=(8, 4.6))
+top = imp.head(10)[::-1]
+ax.barh(top.index, top.auc_drop, xerr=top.sd, color=[ACCENT if v > .01 else MUTED for v in top.auc_drop],
+        error_kw=dict(lw=.8, ecolor=MUTED))
+for i, (v, sd, o) in enumerate(zip(top.auc_drop, top.sd, top.odds_ratio_per_sd)):
+    ax.text(v + sd + .002, i, f"{v:.3f}   odds x{o:.2f}/SD", va="center", fontsize=7.5)
+ax.set_xlabel(f"drop in test AUC when the feature is shuffled ({NAME[CHOSEN]}, active customers, 20 repeats)"); ax.grid(axis="y", visible=False)
+ax.set_title(f"How often a customer has ordered carries most of the signal; being overdue adds to it", loc="left", fontsize=10)
+fig.tight_layout(); fig.savefig(IMG / "18_churn_drivers.png"); plt.show()'''),
+    ("md", """\
+## 7. Is the list useful? Gains among active customers
+
+A CRM team calls the top of a list. Among customers who ordered in the 12 months before 1 Sep 2011: if they
+contact the riskiest 20%, how many of the eventual churners, and how much of churners' last-12-month spend
+(the value at risk), does each ranking catch?"""),
+    ("code", '''\
+def gains(score, weight=None):
+    o = np.argsort(-score[act_mask], kind="stable")
+    yy = yt[act_mask][o]
+    w = yy * (act.gross_365.values[o] if weight == "gbp" else 1)
+    return np.concatenate([[0], np.cumsum(w) / w.sum()])
+share = np.linspace(0, 1, act_mask.sum() + 1)
+k20 = int(round(.2 * act_mask.sum()))
+# Expected spend lost = churn probability x 12-month spend. For a fair baseline, RFM gets a probability too: the
+# churn rate of each R+F+M sum in the training snapshots (the same snapshots the model learned from).
+rfm_train = pd.concat([run("03_rfm.sql", snapshot=str(s.date())).assign(snapshot=s) for s in panel[tr].snapshot.unique()])
+rfm_train = rfm_train.merge(panel.loc[tr, ["snapshot", "customer_id", "churned"]], on=["snapshot", "customer_id"], validate="1:1")
+rfm_rate = rfm_train.assign(rfm_sum=rfm_train.r + rfm_train.f + rfm_train.m).groupby("rfm_sum").churned.mean()
+test["p_rfm"] = (test.r + test.f + test.m).map(rfm_rate)
+RANKS = {**SCORES, "RFM churn rate x 12-month spend": (test.p_rfm * test.gross_365).values,
+         "model risk x 12-month spend": (test.p * test.gross_365).values}
+gt = pd.DataFrame({k: {"churners caught in top 20%": gains(s)[k20], "value at risk caught in top 20%": gains(s, "gbp")[k20],
+                       "precision in top 20%": yt[act_mask][np.argsort(-s[act_mask], kind="stable")][:k20].mean()}
+                   for k, s in RANKS.items()}).T
+gt = (100 * gt).round(1)
+print(f"active customers {act_mask.sum():,}, top 20% = {k20:,} customers, base churn rate {yt[act_mask].mean():.1%}, "
+      f"churners' 12-month gross spend £{(act.gross_365 * act.churned).sum():,.0f}")
+gt'''),
+    ("code", '''\
+fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), sharey=True)
+for ax, w, ttl in [(axes[0], None, "churners caught"), (axes[1], "gbp", "churners' 12-month spend caught")]:
+    for k, s in SCORES.items():
+        ax.plot(share, gains(s, w), color=cols[k], lw=2 if k == NAME[CHOSEN] else 1.2, label=k)
+    ax.plot([0, 1], [0, 1], ls=":", color=MUTED, lw=.8); ax.axvline(.2, color=MUTED, lw=.6)
+    ax.xaxis.set_major_formatter(mtick.PercentFormatter(1, decimals=0)); ax.yaxis.set_major_formatter(mtick.PercentFormatter(1, decimals=0))
+    ax.set_xlabel("active customers contacted, riskiest first"); ax.set_title(ttl, fontsize=9, loc="left")
+axes[1].plot(share, gains(RANKS["RFM churn rate x 12-month spend"], "gbp"), color=INK, ls="--", lw=1.2, label="RFM churn rate x spend")
+axes[1].plot(share, gains(RANKS["model risk x 12-month spend"], "gbp"), color=BAD, lw=1.8, label="model risk x spend")
+axes[1].legend(frameon=False, fontsize=7.5, loc="lower right")
+axes[0].legend(frameon=False, fontsize=7.5, loc="lower right")
+fig.suptitle(f"Ranking by risk x spend puts {gt.loc['model risk x 12-month spend', 'value at risk caught in top 20%']:.0f}% of the "
+             f"spend at risk in the top 20% (risk alone: {gt.loc[NAME[CHOSEN], 'value at risk caught in top 20%']:.0f}%)",
+             x=.01, ha="left", fontsize=11)
+fig.tight_layout(); fig.savefig(IMG / "19_churn_gains.png"); plt.show()'''),
+    ("md", """\
+## 8. Today's ranked risk list (input to Friday's dashboard and Saturday's £ sizing)
+
+Refit on every snapshot whose 99-day window has closed by the end of the data (through 1 Sep 2011), then score
+the base on 10 Dec 2011, the day after the last transaction. The list covers customers who ordered in the last
+12 months, with their RFM segment on the same date."""),
+    ("code", '''\
+closed = (panel.snapshot + pd.Timedelta(days=HORIZON)) <= pd.Timestamp("2011-12-09")
+final = make_model(CHOSEN, **best[CHOSEN]).fit(panel.loc[closed, FEATURES], y[closed])
+now = run("06_churn_features.sql", snapshot=str(SCORE_SNAP.date()), horizon=HORIZON)
+now["return_rate_365"] = now.return_rate_365.clip(upper=1); now["is_uk"] = now.is_uk.astype(float)
+now = now.merge(run("03_rfm.sql", snapshot=str(SCORE_SNAP.date()))[["customer_id", "segment"]], on="customer_id", validate="1:1")
+now["churn_risk"] = final.predict_proba(now[FEATURES])[:, 1]
+now["expected_spend_lost"] = now.churn_risk * now.gross_365     # last 12 months' gross spend x churn probability
+risk = now[now.order_days_365 > 0].sort_values("churn_risk", ascending=False)
+risk["risk_rank"] = np.arange(1, len(risk) + 1)
+risk["risk_band"] = pd.qcut(risk.churn_risk.rank(method="first"), [0, .5, .8, 1], labels=["low", "medium", "high"])
+cols_out = ["risk_rank", "customer_id", "churn_risk", "risk_band", "expected_spend_lost", "segment", "recency_days", "order_days_365",
+            "gross_365", "median_gap", "overdue_ratio", "q4_share", "is_uk"]
+risk[cols_out].round(4).to_csv(MODEL / "churn_risk_2011-12-10.csv", index=False)
+print(f"final model ({NAME[CHOSEN]}) trained on {closed.sum():,} rows from {panel[closed].snapshot.nunique()} snapshots; "
+      f"scored {len(risk):,} active customers at {SCORE_SNAP.date()} -> data/model/churn_risk_2011-12-10.csv")
+band = risk.groupby("risk_band", observed=True).agg(customers=("customer_id", "size"), mean_risk=("churn_risk", "mean"),
+                                                    gross_365=("gross_365", "sum"))
+band["mean_risk"] = (100 * band.mean_risk).round(1); band["gross_365_%"] = (100 * band.gross_365 / band.gross_365.sum()).round(1)
+print(band.round(0).to_string())
+top_ev = risk.nlargest(int(round(.2 * len(risk))), "expected_spend_lost")
+print(f"expected 12-month spend lost across the list: £{risk.expected_spend_lost.sum():,.0f}; the top 20% by risk x spend "
+      f"({len(top_ev):,} customers) hold £{top_ev.expected_spend_lost.sum():,.0f} "
+      f"({top_ev.expected_spend_lost.sum() / risk.expected_spend_lost.sum():.1%}), segments: "
+      + ", ".join(f"{k} {v}" for k, v in top_ev.segment.value_counts().head(4).items()))
+seg_risk = risk.groupby("segment").agg(customers=("customer_id", "size"), mean_risk=("churn_risk", "mean"),
+                                       high_band=("risk_band", lambda b: (b == "high").mean()))
+seg_risk[["mean_risk", "high_band"]] = (100 * seg_risk[["mean_risk", "high_band"]]).round(1)
+seg_risk.sort_values("mean_risk")'''),
+    ("code", '''\
+comp = pd.concat({"all": t_all, "active": t_act}, names=["population", "score"]).reset_index()
+comp["churners_caught_top20_active_%"] = comp.score.map(gt["churners caught in top 20%"])
+comp["value_caught_top20_active_%"] = comp.score.map(gt["value at risk caught in top 20%"])
+comp.round(4).to_csv(MODEL / "model_comparison_test_2011-09-01.csv", index=False)
+res = pd.Series({
+    "test customers / churn rate": f"{len(test):,} / {yt.mean():.1%}",
+    "chosen model (on validation)": NAME[CHOSEN],
+    "AUC, everyone: logit / trees / RFM / recency": " / ".join(f"{t_all.loc[k, 'AUC']:.3f}" for k in
+        ["logistic regression", "gradient-boosted trees", "RFM score sum (notebook 03)", "days since last order"]),
+    "AUC, active 12m: logit / trees / RFM / recency": " / ".join(f"{t_act.loc[k, 'AUC']:.3f}" for k in
+        ["logistic regression", "gradient-boosted trees", "RFM score sum (notebook 03)", "days since last order"]),
+    "chosen vs RFM, active, paired bootstrap": t_act.loc[NAME[CHOSEN], "vs RFM (paired)"],
+    "top 20% of active: churners caught, chosen vs RFM": f"{gt.loc[NAME[CHOSEN], 'churners caught in top 20%']}% vs "
+                                                       f"{gt.loc['RFM score sum (notebook 03)', 'churners caught in top 20%']}%",
+    "top 20% of active: spend at risk caught, model x spend / RFM x spend / RFM": " / ".join(
+        f"{gt.loc[k, 'value at risk caught in top 20%']}%" for k in
+        ["model risk x 12-month spend", "RFM churn rate x 12-month spend", "RFM score sum (notebook 03)"]),
+    "predicted vs observed churn at test": f"{test.p.mean():.1%} vs {yt.mean():.1%}",
+    "top driver (AUC drop when shuffled)": f"{imp.index[0]} {imp.auc_drop.iloc[0]:.3f}",
+    "active customers scored at 10 Dec 2011": f"{len(risk):,}",
+})
+res.to_frame("value")'''),
+    ("md", """\
+## What this means
+
+- **RFM was already most of the answer.** Chosen on validation, the logistic regression beats the R+F+M sum by
+  +0.006 AUC among active customers (0.771 vs 0.765; paired 95% CI +0.000 to +0.011) and reaches 31.6% vs 31.2%
+  of churners in the riskiest 20%. Gradient-boosted trees did no better (0.763). Statistically detectable,
+  operationally small: the CRM team does not need a black box to know who is drifting away.
+- **What the model is good for is ranking money, not people.** Ranked by risk alone, the top 20% of active
+  customers hold 10.8% of churners' 12-month spend (RFM: 9.0%), because the riskiest accounts are small. Ranked by
+  risk × spend, the same 20% hold 48.9%, ahead of RFM's churn rate × spend (45.6%). Saturday's win-back list
+  will be ranked by expected spend lost.
+- **Frequency and rhythm, not plain recency, carry the signal once everything is known.** Lifetime and 12-month
+  order-days matter most (AUC drops 0.073 and 0.032 when shuffled), then tenure and the overdue ratio (odds ×1.36
+  per SD). Recency on its own ranks well (0.712) but adds nothing on top of these.
+- **The ranking travels across time, the level does not.** At 1 Sep 2011 the model predicted 44.2% churn and
+  55.3% happened, because the only earlier gift season it could learn from (autumn 2010) had unusually low churn.
+  Off-season (1 May 2011) it was 67.4% vs 63.4%. Windows that include Sep–Nov are sized on observed rates by
+  decile, not on raw probabilities.
+- **Point-in-time features matter, a little here.** £15,435 (3.5%) of the returns against pre-snapshot purchases
+  were credited after 1 Sep 2011; net value at the snapshot would have used them. The model uses gross value and
+  dates returns by their credit note."""),
+]
+
+
 def build(name: str, cells: list[tuple[str, str]]) -> None:
     nb = nbf.v4.new_notebook()
     nb.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
@@ -933,7 +1360,7 @@ def build(name: str, cells: list[tuple[str, str]]) -> None:
     print("wrote", f"notebooks/{name}.ipynb")
 
 
-NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03}
+NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03, "04_churn_model": NB04}
 
 if __name__ == "__main__":
     filt = sys.argv[1] if len(sys.argv) > 1 else ""
