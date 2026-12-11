@@ -293,3 +293,70 @@ often as good as trees.
 A: How often the customer has ordered (lifetime and 12-month order-days), then tenure and how overdue they are
 against their own usual gap. Shuffling lifetime order-days drops AUC by 0.073. Days since last order matters on its
 own but adds nothing once those are in the model, because they already contain it.
+
+## Day 5 (Fri 11 Dec 2026) — interactive dashboard
+
+### What I did
+- Wrote `dashboard/marts.sql`: a zero-filled cohort grid (23 cohorts × observable months), a size-weighted
+  retention curve, a one-row-per-cohort index, a customer register at 10 Dec 2011 (RFM + churn risk), a segment
+  table, and a curve comparing two orderings of the call list.
+- Wrote `src/dashboard.py`: builds the marts, runs 10 tie-out checks against the clean tables, Wednesday's SQL files
+  and Thursday's model outputs, exports the marts as CSV, and only then writes one self-contained HTML page.
+- Designed the page as a lab notebook (IBM Plex Mono + Source Serif 4, monochrome with one cobalt accent, numbered
+  figures) with Observable Plot: retention curves, 23 small multiples, a retention heatmap, cumulative revenue per
+  customer, a segment arrow chart, a clickable customer register with CSV download, a call-ordering curve and a
+  calibration chart.
+- Added a headless-Chromium check that fails on JavaScript errors, a broken highlight, a register that does not
+  refill, or sideways scroll at 390 px; notebook 05 runs the build and the check.
+
+### Key concepts
+- **Zero-filled grids.** `sql/01` only returns cohort-months with at least one active customer. A dashboard grid
+  needs every observable cell, with zeros, or a missing cell is read as "no data" rather than "nobody came back".
+  The grid is a cross join of cohorts and month numbers, limited to months each cohort has actually lived through.
+- **Size-weighted averages over a ragged triangle.** Month k averages only cohorts observed for k months, weighted by
+  cohort size (sum of active / sum of sizes). Averaging percentages would let the 73-customer Jan 2011 cohort count
+  as much as the 440-customer Mar 2010 one.
+- **Tie-outs as a gate, not a report.** The build refuses to write the page if a mart disagrees with an independent
+  source (orders table, earlier SQL, model output). A wrong dashboard that looks right does more damage than no
+  dashboard.
+- **One snapshot per page.** Segments and churn risk are both taken on 10 Dec 2011, so a row in the register never
+  mixes a segment from one date with a risk from another.
+- **Linked highlighting without re-drawing.** Every cohort mark carries an `aria-label` like `c:2010-11`; one
+  function toggles a class on matching marks in every chart. That keeps hover fast and makes the marks addressable
+  for screen readers and for the automated check.
+- **Expected vs observed.** The call curve on the page uses expected spend lost (risk × spend) on the current list,
+  because the outcome is not known yet; the observed version is Thursday's out-of-time test (48.9%). The page says
+  which is which.
+
+### Interview Q&A
+
+**Q: How do you make sure the numbers on a dashboard are right?**
+A: I treat the dashboard as the last step of a pipeline, not a separate tool. The marts are SQL in the repo, and the
+build compares them with independent sources before anything is written: here, cohort sizes against first orders in
+the orders table, every cohort cell against the earlier cohort query, 12-month revenue against the orders table to
+the penny (£7,989,339.85), and the scored list against the model's output file. If any of the 10 checks fails, no
+page is published. Then a browser test checks that the page itself runs without errors.
+
+**Q: Why a heatmap and small multiples and a line chart for the same cohort data?**
+A: They answer different questions. The heatmap shows the whole triangle at once and makes the diagonal Christmas
+effect visible. Small multiples show each cohort's shape without 23 lines on top of each other. The line chart puts
+every cohort against the weighted average. Linking them with one hover means a reader can spot something in one view
+and check it in the others, e.g. the Nov 2010 cohort is weak in months 3–10 (9.5% at month 3) but has the highest
+month-12 retention (25.1%).
+
+**Q: Your segment table says Champions are 69.9% of revenue. Why not just show that as a KPI card?**
+A: Because the decision is about the gap between share of customers and share of revenue, so the chart shows both
+for every segment as an arrow (16.6 → 69.9 for Champions, 20.1 → 0.0 for Lost). A single card hides the comparison
+that matters.
+
+**Q: What would you do to put this into production?**
+A: Schedule the pipeline (clean → marts → tie-outs → page) after the nightly load, move the marts into the warehouse
+as views, keep the tie-outs as data tests (e.g. dbt tests) that block the refresh, and send the ranked call list to
+the CRM tool rather than asking people to download a CSV. I would also add the observed outcome to the call list
+after 99 days, so the calibration chart updates itself.
+
+**Q: The dashboard shows a "risk × spend" ranking reaching 47.1%. Is that a promise?**
+A: No. It is the share of *expected* spend lost reached by the top 850 customers, using the model's probabilities.
+The out-of-time test gave 48.9% on observed outcomes, which is reassuring, but the model under-predicted the gift
+season (44.2% vs 55.3%), so I would trust the order of the list more than the level, and size the budget on observed
+churn by decile.
