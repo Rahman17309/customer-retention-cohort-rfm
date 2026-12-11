@@ -7,7 +7,8 @@ transactions** (UCI Online Retail II, Dec 2009 – Dec 2011) with Python, DuckDB
 > Status: **in progress** (week 3 of my weekly portfolio plan, 7–13 Dec 2026). Day 1: problem, data
 > download, data-quality pipeline and data dictionary. Day 2: exploratory analysis and first findings.
 > Day 3: SQL deep-dive (cohorts, revenue retention, RFM, segment migration, lapse vs own rhythm).
-> Day 4: churn-signal model with out-of-time validation and a ranked risk list.
+> Day 4: churn-signal model with out-of-time validation and a ranked risk list. Day 5: an interactive
+> lab-notebook dashboard ([live page ↗](https://rahman17309.github.io/work/retention-dashboard.html)).
 
 ## The business problem
 
@@ -229,6 +230,46 @@ ordered in the last 12 months, scored on 10 Dec 2011 (the day after the last tra
 snapshot whose window had closed, with risk band, RFM segment and expected spend lost. The top 20% by risk × spend
 (850 customers) hold 47.1% of the expected spend lost; most are Champions (291) and Loyal (252) customers, so the
 win-back programme is about protecting large accounts, not chasing the Hibernating tail.
+
+## Day 5: interactive dashboard
+
+**[Live page ↗](https://rahman17309.github.io/work/retention-dashboard.html)** · source:
+[`dashboard/retention_lab_notebook.html`](dashboard/retention_lab_notebook.html) (one self-contained file) ·
+build: [`src/dashboard.py`](src/dashboard.py), marts [`dashboard/marts.sql`](dashboard/marts.sql) ·
+walk-through: [notebook 05](notebooks/05_dashboard.ipynb)
+
+A one-page "lab notebook" for the Head of CRM: numbered figures with serif prose, monochrome with one cobalt accent,
+and a cohort index down the left. Three sections, each headed by its finding:
+
+| Section | Headline (computed in the marts) | What you can do |
+|---|---|---|
+| §1 Cohorts | Month-1 retention is 20.9%, it slides to 13.4% by month 10, and Christmas pulls month 12 back to 18.4%. Month 12 ranges from 12.8% (Jul 2010 cohort) to 25.1% (Nov 2010) | Hover a cohort in the index, a small-multiple panel, a line or a heatmap row: it lights up in all four cohort figures, with a read-out line; click to pin it |
+| §2 Segments at 10 Dec 2011 | Champions are 16.6% of customers and 69.9% of 12-month net revenue; they also hold 28.4% of the spend the model expects to lose, Loyal 22.2% | Click a segment (chart or table) to list its customers, sorted by expected spend lost, and download the list as CSV |
+| §3 Who to call | 850 calls ranked by risk × spend reach 47.1% of the £1,961,832 expected to be lost; ranked by risk alone, 8.2% | Calibration by decile keeps the gift-season miss visible (44.2% predicted, 55.3% observed) |
+
+![Cohorts section, Nov 2010 cohort pinned](images/20_dashboard_cohorts.png)
+
+![Segments and customer register](images/21_dashboard_segments.png)
+
+![Who to call](images/22_dashboard_calls.png)
+
+**Tie-outs before publishing.** `src/dashboard.py` writes the page only if all 10 checks pass: cohort sizes match
+first orders in the orders table (4,861); all 276 non-zero cohort cells match `sql/01` and cumulative revenue per
+customer matches `sql/02` on every cell; month-1 retention matches Wednesday's 20.9%; the register holds every
+customer with an order before 10 Dec 2011 (5,839) and its 12-month net revenue ties to the orders table
+(£7,989,339.85); scored customers and expected spend lost match the notebook 04 list (4,250, £1,961,832); the
+850-call reach matches Thursday's 47.1%; calibration deciles cover the 5,216 test customers. The marts are also
+exported to `data/output/dashboard/*.csv`, so the page can be rebuilt in Power BI or Tableau.
+
+**Build choices.** Observable Plot 0.6.16 and d3 7.9.0 are inlined and the two typefaces (IBM Plex Mono, Source
+Serif 4) are self-hosted as base64 woff2, so the page makes no external requests. Each cohort mark carries an
+`aria-label`, so one highlight function finds it in every chart without re-drawing. `src/screenshot_dashboard.py`
+opens the page in headless Chromium and fails on any JavaScript error, an incomplete cohort highlight, a segment
+click that does not refill the register, or sideways scroll at 390 px.
+
+**Segment snapshot.** The page scores RFM on 10 Dec 2011, the date the churn list was scored, so the segment and
+the risk on each register row describe the same day. Wednesday's segment table used 1 Dec 2011; the Champion
+shares (16.6% of customers, 69.9% of revenue) came out the same on both dates.
 
 ## Plan for the week
 
