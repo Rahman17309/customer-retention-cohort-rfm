@@ -1347,6 +1347,70 @@ res.to_frame("value")'''),
   dates returns by their credit note."""),
 ]
 
+NB05 = [
+    ("md", """\
+# 05 · Dashboard: a lab-notebook page for the CRM team
+
+**Question for this notebook:** can the week's findings (cohort retention, RFM segments, the ranked churn list)
+be put in one page that a CRM manager can use without the notebooks, with every number traceable?
+
+The page is built by `src/dashboard.py` from DuckDB marts in `dashboard/marts.sql`. Before anything is written,
+10 tie-out checks compare the marts with the clean tables, Wednesday's SQL files and Thursday's model outputs.
+If one fails, no page is written. This notebook runs that build, shows the checks and the marts, and runs the
+browser check (`src/screenshot_dashboard.py`), which fails on any JavaScript error."""),
+    ("code", """\
+import subprocess, sys
+from pathlib import Path
+import pandas as pd
+ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
+OUT = ROOT / "data/output/dashboard"
+pd.set_option("display.width", 160)
+r = subprocess.run([sys.executable, "src/dashboard.py"], cwd=ROOT, capture_output=True, text=True)
+print(r.stdout); print(r.stderr)
+assert r.returncode == 0, "tie-out failed"
+"""),
+    ("md", "## 1. Marts behind §1: the retention curve and the cohort index"),
+    ("code", """\
+curve = pd.read_csv(OUT / "retention_curve.csv")
+print(curve.round(1).to_string(index=False))
+summ = pd.read_csv(OUT / "cohort_summary.csv")
+print(); print(summ.round(1).to_string(index=False))
+obs12 = summ.dropna(subset=["m12"])
+print(f"\\nmonth-12 retention across {len(obs12)} cohorts observed that long: "
+      f"{obs12.m12.min()}% ({obs12.loc[obs12.m12.idxmin(), 'cohort_month']}) to "
+      f"{obs12.m12.max()}% ({obs12.loc[obs12.m12.idxmax(), 'cohort_month']})")"""),
+    ("md", "## 2. Marts behind §2: segments at 10 Dec 2011 and the customer register"),
+    ("code", """\
+seg = pd.read_csv(OUT / "segments.csv")
+print(seg.round(3).to_string(index=False))
+cust = pd.read_csv(OUT / "customers.csv", dtype={"customer_id": str})
+print(f"\\nregister: {len(cust):,} customers, {cust.churn_risk.notna().sum():,} with a churn score")"""),
+    ("md", "## 3. Marts behind §3: who to call"),
+    ("code", """\
+call = pd.read_csv(OUT / "call_curve.csv")
+at = call[call.n_called == 850].set_index("ranking")
+print(at.to_string())
+print(f"\\n850 calls (20% of the scored list): risk x spend reaches {at.loc['risk x spend', 'pct_reached']:.1f}% "
+      f"of expected spend lost, risk alone {at.loc['risk alone', 'pct_reached']:.1f}%")"""),
+    ("md", "## 4. Browser check: no JavaScript errors, cross-highlighting works, no sideways scroll at 390 px"),
+    ("code", """\
+r = subprocess.run([sys.executable, "src/screenshot_dashboard.py"], cwd=ROOT, capture_output=True, text=True)
+print(r.stdout); print(r.stderr)
+assert r.returncode == 0, "browser check failed\""""),
+    ("md", """\
+## What the page shows and how it was built
+
+- **Cohorts (§1).** Month-1 retention is 20.9% across cohorts, the low point is 13.4% in month 10, and month 12
+  rises back to 18.4% as Christmas buyers return. Hovering a cohort anywhere highlights it in the curve chart, its
+  small-multiple panel, its heatmap row and its revenue line; a click pins it.
+- **Segments (§2).** At 10 Dec 2011 Champions are 16.6% of customers and 69.9% of 12-month net revenue. Clicking a
+  segment fills the register (Table 2) sorted by expected spend lost, with a CSV download for the CRM team.
+- **Who to call (§3).** The same 850 calls reach 47.1% of expected spend lost when ranked by risk x spend and
+  8.2% when ranked by risk alone; the calibration chart keeps the gift-season level miss visible.
+- **Build.** One HTML file: Observable Plot 0.6.16 and d3 7.9.0 inlined, fonts self-hosted as base64 woff2, no
+  external requests. The marts are also exported as CSV so the page can be rebuilt in Power BI or Tableau."""),
+]
+
 
 def build(name: str, cells: list[tuple[str, str]]) -> None:
     nb = nbf.v4.new_notebook()
@@ -1360,7 +1424,7 @@ def build(name: str, cells: list[tuple[str, str]]) -> None:
     print("wrote", f"notebooks/{name}.ipynb")
 
 
-NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03, "04_churn_model": NB04}
+NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03, "04_churn_model": NB04, "05_dashboard": NB05}
 
 if __name__ == "__main__":
     filt = sys.argv[1] if len(sys.argv) > 1 else ""
