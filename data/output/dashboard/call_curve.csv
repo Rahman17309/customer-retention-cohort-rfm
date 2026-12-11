@@ -1,0 +1,341 @@
+ranking,n_called,pct_called,pct_reached
+risk alone,25,0.59,0.16
+risk alone,50,1.18,0.29
+risk alone,75,1.76,0.41
+risk alone,100,2.35,0.54
+risk alone,125,2.94,0.66
+risk alone,150,3.53,0.88
+risk alone,175,4.12,1.04
+risk alone,200,4.71,1.22
+risk alone,225,5.29,1.39
+risk alone,250,5.88,1.6
+risk alone,275,6.47,1.83
+risk alone,300,7.06,2.01
+risk alone,325,7.65,2.21
+risk alone,350,8.24,2.43
+risk alone,375,8.82,2.62
+risk alone,400,9.41,2.86
+risk alone,425,10.0,3.08
+risk alone,450,10.59,3.39
+risk alone,475,11.18,3.61
+risk alone,500,11.76,3.84
+risk alone,525,12.35,4.08
+risk alone,550,12.94,4.36
+risk alone,575,13.53,4.66
+risk alone,600,14.12,4.94
+risk alone,625,14.71,5.28
+risk alone,650,15.29,5.56
+risk alone,675,15.88,5.86
+risk alone,700,16.47,6.16
+risk alone,725,17.06,6.48
+risk alone,750,17.65,6.78
+risk alone,775,18.24,7.12
+risk alone,800,18.82,7.44
+risk alone,825,19.41,7.86
+risk alone,850,20.0,8.2
+risk alone,875,20.59,8.61
+risk alone,900,21.18,8.9
+risk alone,925,21.76,9.24
+risk alone,950,22.35,9.7
+risk alone,975,22.94,10.03
+risk alone,1000,23.53,10.43
+risk alone,1025,24.12,10.9
+risk alone,1050,24.71,11.25
+risk alone,1075,25.29,11.67
+risk alone,1100,25.88,12.09
+risk alone,1125,26.47,12.61
+risk alone,1150,27.06,13.1
+risk alone,1175,27.65,13.56
+risk alone,1200,28.24,14.02
+risk alone,1225,28.82,14.42
+risk alone,1250,29.41,14.82
+risk alone,1275,30.0,15.17
+risk alone,1300,30.59,15.55
+risk alone,1325,31.18,15.99
+risk alone,1350,31.76,16.49
+risk alone,1375,32.35,17.15
+risk alone,1400,32.94,17.56
+risk alone,1425,33.53,17.97
+risk alone,1450,34.12,18.43
+risk alone,1475,34.71,18.94
+risk alone,1500,35.29,19.45
+risk alone,1525,35.88,20.1
+risk alone,1550,36.47,20.55
+risk alone,1575,37.06,20.96
+risk alone,1600,37.65,21.46
+risk alone,1625,38.24,21.85
+risk alone,1650,38.82,22.33
+risk alone,1675,39.41,22.9
+risk alone,1700,40.0,23.45
+risk alone,1725,40.59,23.94
+risk alone,1750,41.18,24.45
+risk alone,1775,41.76,24.93
+risk alone,1800,42.35,25.54
+risk alone,1825,42.94,26.01
+risk alone,1850,43.53,26.52
+risk alone,1875,44.12,27.31
+risk alone,1900,44.71,27.92
+risk alone,1925,45.29,28.54
+risk alone,1950,45.88,29.12
+risk alone,1975,46.47,29.78
+risk alone,2000,47.06,32.01
+risk alone,2025,47.65,32.48
+risk alone,2050,48.24,33.06
+risk alone,2075,48.82,33.75
+risk alone,2100,49.41,34.38
+risk alone,2125,50.0,35.34
+risk alone,2150,50.59,35.85
+risk alone,2175,51.18,36.24
+risk alone,2200,51.76,37.02
+risk alone,2225,52.35,37.63
+risk alone,2250,52.94,38.38
+risk alone,2275,53.53,38.91
+risk alone,2300,54.12,39.58
+risk alone,2325,54.71,40.21
+risk alone,2350,55.29,41.78
+risk alone,2375,55.88,42.41
+risk alone,2400,56.47,43.14
+risk alone,2425,57.06,43.78
+risk alone,2450,57.65,44.45
+risk alone,2475,58.24,45.18
+risk alone,2500,58.82,45.89
+risk alone,2525,59.41,46.64
+risk alone,2550,60.0,47.35
+risk alone,2575,60.59,47.98
+risk alone,2600,61.18,48.81
+risk alone,2625,61.76,49.49
+risk alone,2650,62.35,50.33
+risk alone,2675,62.94,51.11
+risk alone,2700,63.53,51.82
+risk alone,2725,64.12,52.72
+risk alone,2750,64.71,53.52
+risk alone,2775,65.29,54.23
+risk alone,2800,65.88,55.39
+risk alone,2825,66.47,56.03
+risk alone,2850,67.06,56.92
+risk alone,2875,67.65,57.75
+risk alone,2900,68.24,58.75
+risk alone,2925,68.82,59.82
+risk alone,2950,69.41,60.54
+risk alone,2975,70.0,61.43
+risk alone,3000,70.59,62.17
+risk alone,3025,71.18,62.99
+risk alone,3050,71.76,63.73
+risk alone,3075,72.35,64.59
+risk alone,3100,72.94,65.47
+risk alone,3125,73.53,66.14
+risk alone,3150,74.12,66.91
+risk alone,3175,74.71,67.88
+risk alone,3200,75.29,68.96
+risk alone,3225,75.88,69.89
+risk alone,3250,76.47,70.68
+risk alone,3275,77.06,71.58
+risk alone,3300,77.65,72.28
+risk alone,3325,78.24,72.94
+risk alone,3350,78.82,73.68
+risk alone,3375,79.41,74.5
+risk alone,3400,80.0,75.55
+risk alone,3425,80.59,76.41
+risk alone,3450,81.18,77.25
+risk alone,3475,81.76,78.18
+risk alone,3500,82.35,78.95
+risk alone,3525,82.94,79.83
+risk alone,3550,83.53,80.58
+risk alone,3575,84.12,81.24
+risk alone,3600,84.71,81.96
+risk alone,3625,85.29,82.77
+risk alone,3650,85.88,83.56
+risk alone,3675,86.47,84.34
+risk alone,3700,87.06,85.12
+risk alone,3725,87.65,86.12
+risk alone,3750,88.24,86.87
+risk alone,3775,88.82,87.52
+risk alone,3800,89.41,88.33
+risk alone,3825,90.0,89.16
+risk alone,3850,90.59,90.04
+risk alone,3875,91.18,90.69
+risk alone,3900,91.76,91.33
+risk alone,3925,92.35,92.0
+risk alone,3950,92.94,92.61
+risk alone,3975,93.53,93.33
+risk alone,4000,94.12,93.96
+risk alone,4025,94.71,94.68
+risk alone,4050,95.29,95.26
+risk alone,4075,95.88,95.79
+risk alone,4100,96.47,96.46
+risk alone,4125,97.06,97.21
+risk alone,4150,97.65,97.86
+risk alone,4175,98.24,98.26
+risk alone,4200,98.82,98.96
+risk alone,4225,99.41,99.43
+risk alone,4250,100.0,100.0
+risk x spend,25,0.59,6.35
+risk x spend,50,1.18,9.24
+risk x spend,75,1.76,11.56
+risk x spend,100,2.35,13.6
+risk x spend,125,2.94,15.43
+risk x spend,150,3.53,17.15
+risk x spend,175,4.12,18.77
+risk x spend,200,4.71,20.3
+risk x spend,225,5.29,21.74
+risk x spend,250,5.88,23.13
+risk x spend,275,6.47,24.46
+risk x spend,300,7.06,25.73
+risk x spend,325,7.65,26.96
+risk x spend,350,8.24,28.17
+risk x spend,375,8.82,29.33
+risk x spend,400,9.41,30.45
+risk x spend,425,10.0,31.55
+risk x spend,450,10.59,32.62
+risk x spend,475,11.18,33.66
+risk x spend,500,11.76,34.67
+risk x spend,525,12.35,35.67
+risk x spend,550,12.94,36.65
+risk x spend,575,13.53,37.6
+risk x spend,600,14.12,38.54
+risk x spend,625,14.71,39.46
+risk x spend,650,15.29,40.36
+risk x spend,675,15.88,41.25
+risk x spend,700,16.47,42.12
+risk x spend,725,17.06,42.98
+risk x spend,750,17.65,43.82
+risk x spend,775,18.24,44.66
+risk x spend,800,18.82,45.48
+risk x spend,825,19.41,46.29
+risk x spend,850,20.0,47.09
+risk x spend,875,20.59,47.88
+risk x spend,900,21.18,48.65
+risk x spend,925,21.76,49.41
+risk x spend,950,22.35,50.16
+risk x spend,975,22.94,50.9
+risk x spend,1000,23.53,51.64
+risk x spend,1025,24.12,52.36
+risk x spend,1050,24.71,53.08
+risk x spend,1075,25.29,53.78
+risk x spend,1100,25.88,54.48
+risk x spend,1125,26.47,55.17
+risk x spend,1150,27.06,55.85
+risk x spend,1175,27.65,56.52
+risk x spend,1200,28.24,57.19
+risk x spend,1225,28.82,57.84
+risk x spend,1250,29.41,58.49
+risk x spend,1275,30.0,59.13
+risk x spend,1300,30.59,59.77
+risk x spend,1325,31.18,60.39
+risk x spend,1350,31.76,61.01
+risk x spend,1375,32.35,61.63
+risk x spend,1400,32.94,62.23
+risk x spend,1425,33.53,62.83
+risk x spend,1450,34.12,63.43
+risk x spend,1475,34.71,64.01
+risk x spend,1500,35.29,64.6
+risk x spend,1525,35.88,65.17
+risk x spend,1550,36.47,65.74
+risk x spend,1575,37.06,66.31
+risk x spend,1600,37.65,66.87
+risk x spend,1625,38.24,67.43
+risk x spend,1650,38.82,67.98
+risk x spend,1675,39.41,68.53
+risk x spend,1700,40.0,69.07
+risk x spend,1725,40.59,69.61
+risk x spend,1750,41.18,70.14
+risk x spend,1775,41.76,70.67
+risk x spend,1800,42.35,71.19
+risk x spend,1825,42.94,71.71
+risk x spend,1850,43.53,72.21
+risk x spend,1875,44.12,72.72
+risk x spend,1900,44.71,73.21
+risk x spend,1925,45.29,73.71
+risk x spend,1950,45.88,74.19
+risk x spend,1975,46.47,74.67
+risk x spend,2000,47.06,75.15
+risk x spend,2025,47.65,75.62
+risk x spend,2050,48.24,76.09
+risk x spend,2075,48.82,76.55
+risk x spend,2100,49.41,77.01
+risk x spend,2125,50.0,77.46
+risk x spend,2150,50.59,77.9
+risk x spend,2175,51.18,78.34
+risk x spend,2200,51.76,78.78
+risk x spend,2225,52.35,79.21
+risk x spend,2250,52.94,79.64
+risk x spend,2275,53.53,80.06
+risk x spend,2300,54.12,80.48
+risk x spend,2325,54.71,80.89
+risk x spend,2350,55.29,81.3
+risk x spend,2375,55.88,81.71
+risk x spend,2400,56.47,82.11
+risk x spend,2425,57.06,82.51
+risk x spend,2450,57.65,82.9
+risk x spend,2475,58.24,83.29
+risk x spend,2500,58.82,83.68
+risk x spend,2525,59.41,84.06
+risk x spend,2550,60.0,84.43
+risk x spend,2575,60.59,84.8
+risk x spend,2600,61.18,85.17
+risk x spend,2625,61.76,85.54
+risk x spend,2650,62.35,85.9
+risk x spend,2675,62.94,86.25
+risk x spend,2700,63.53,86.6
+risk x spend,2725,64.12,86.95
+risk x spend,2750,64.71,87.29
+risk x spend,2775,65.29,87.63
+risk x spend,2800,65.88,87.97
+risk x spend,2825,66.47,88.3
+risk x spend,2850,67.06,88.63
+risk x spend,2875,67.65,88.95
+risk x spend,2900,68.24,89.27
+risk x spend,2925,68.82,89.59
+risk x spend,2950,69.41,89.91
+risk x spend,2975,70.0,90.22
+risk x spend,3000,70.59,90.53
+risk x spend,3025,71.18,90.83
+risk x spend,3050,71.76,91.13
+risk x spend,3075,72.35,91.43
+risk x spend,3100,72.94,91.72
+risk x spend,3125,73.53,92.0
+risk x spend,3150,74.12,92.29
+risk x spend,3175,74.71,92.56
+risk x spend,3200,75.29,92.83
+risk x spend,3225,75.88,93.1
+risk x spend,3250,76.47,93.36
+risk x spend,3275,77.06,93.62
+risk x spend,3300,77.65,93.87
+risk x spend,3325,78.24,94.12
+risk x spend,3350,78.82,94.36
+risk x spend,3375,79.41,94.6
+risk x spend,3400,80.0,94.83
+risk x spend,3425,80.59,95.06
+risk x spend,3450,81.18,95.28
+risk x spend,3475,81.76,95.5
+risk x spend,3500,82.35,95.72
+risk x spend,3525,82.94,95.93
+risk x spend,3550,83.53,96.13
+risk x spend,3575,84.12,96.34
+risk x spend,3600,84.71,96.54
+risk x spend,3625,85.29,96.73
+risk x spend,3650,85.88,96.92
+risk x spend,3675,86.47,97.1
+risk x spend,3700,87.06,97.29
+risk x spend,3725,87.65,97.46
+risk x spend,3750,88.24,97.63
+risk x spend,3775,88.82,97.8
+risk x spend,3800,89.41,97.97
+risk x spend,3825,90.0,98.13
+risk x spend,3850,90.59,98.28
+risk x spend,3875,91.18,98.43
+risk x spend,3900,91.76,98.58
+risk x spend,3925,92.35,98.72
+risk x spend,3950,92.94,98.86
+risk x spend,3975,93.53,98.99
+risk x spend,4000,94.12,99.12
+risk x spend,4025,94.71,99.24
+risk x spend,4050,95.29,99.36
+risk x spend,4075,95.88,99.47
+risk x spend,4100,96.47,99.58
+risk x spend,4125,97.06,99.68
+risk x spend,4150,97.65,99.77
+risk x spend,4175,98.24,99.85
+risk x spend,4200,98.82,99.92
+risk x spend,4225,99.41,99.98
+risk x spend,4250,100.0,100.0

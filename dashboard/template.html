@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retention notebook</title>
+<meta name="description" content="Cohort retention, RFM segments and a ranked churn-risk list for a UK online gift-ware wholesaler (UCI Online Retail II), built from DuckDB marts that tie out to the clean data.">
+<style>
+{{FONTS}}
+:root{
+  --paper:#f5f4ef; --sheet:#fbfaf6; --ink:#16181d; --ink2:#4b505a; --ink3:#7d8089;
+  --rule:#dcd9cf; --grid:#e9e6dd; --faint:#c3bfb3; --cobalt:#1c45c4; --cobalt-wash:#e2e8f8;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--serif);font-size:17px;line-height:1.5}
+a{color:var(--cobalt)}
+.mono{font-family:var(--mono)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+
+/* page head: a ruled sheet */
+.head{border-bottom:1px solid var(--rule);
+  background:
+    linear-gradient(var(--grid) 1px,transparent 1px) 0 0/100% 24px,
+    var(--sheet)}
+.head-in{max-width:1180px;margin:0 auto;padding:28px 24px 26px}
+.stamp{font:500 12px/1.4 var(--mono);color:var(--ink2);display:flex;flex-wrap:wrap;gap:4px 18px}
+.stamp b{font-weight:600;color:var(--ink)}
+h1{font:600 clamp(26px,4vw,40px)/1.15 var(--serif);letter-spacing:-.01em;margin:14px 0 12px;max-width:24em}
+.lede{max-width:44em;margin:0;color:var(--ink2)}
+.lede strong{color:var(--ink);font-weight:600}
+
+.layout{max-width:1180px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:236px minmax(0,1fr);gap:40px}
+
+/* cohort index */
+aside{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:22px 0 24px}
+aside h2{font:600 13px/1.3 var(--mono);margin:0 0 2px}
+aside p{font:12px/1.4 var(--mono);color:var(--ink3);margin:0 0 10px}
+.idx{border-collapse:collapse;width:100%;font:12px/1.2 var(--mono);font-variant-numeric:tabular-nums}
+.idx th{font-weight:500;color:var(--ink3);text-align:right;padding:4px 4px;border-bottom:1px solid var(--rule)}
+.idx th:first-child,.idx td:first-child{text-align:left}
+.idx td{padding:4px 4px;text-align:right;border-bottom:1px dotted var(--rule);cursor:pointer}
+.idx tr.on td{background:var(--cobalt-wash);color:var(--cobalt)}
+.idx tr.pin td:first-child::after{content:" ●";color:var(--cobalt)}
+.idx td.na{color:var(--faint)}
+
+main{min-width:0;padding:22px 0 60px}
+section{padding:8px 0 26px;border-bottom:1px solid var(--rule)}
+section:last-child{border-bottom:0}
+.entry{font:600 12px/1 var(--mono);color:var(--cobalt);margin:18px 0 6px}
+h2{font:600 clamp(21px,2.6vw,27px)/1.22 var(--serif);margin:0 0 10px;max-width:30em}
+p{max-width:42em;margin:0 0 12px}
+.aside-note{font-size:15px;color:var(--ink2)}
+
+figure{margin:22px 0 8px}
+figcaption{font:13px/1.45 var(--mono);color:var(--ink2);margin-bottom:8px;max-width:58em}
+figcaption .fig{color:var(--ink);font-weight:600;margin-right:6px}
+.chart{width:100%;min-height:40px}
+.chart svg{display:block;overflow:visible}
+.readout{font:12.5px/1.5 var(--mono);color:var(--ink3);min-height:1.5em;margin-top:6px}
+.readout.on{color:var(--cobalt)}
+
+/* highlight rules shared by every figure */
+.chart [aria-label^="c:"]{transition:opacity .12s}
+.chart svg.dim path.cl{stroke-opacity:.35}
+.chart path.cl.on{stroke:var(--cobalt)!important;stroke-opacity:1!important;stroke-width:2.2px!important}
+.chart rect.on{stroke:var(--cobalt);stroke-width:1.6px}
+.chart svg.dim rect.hm:not(.on){opacity:.55}
+.chart [aria-label^="s:"]{cursor:pointer}
+
+/* small multiples */
+.multiples{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:0;border-top:1px solid var(--rule);border-left:1px solid var(--rule)}
+.panel{border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:6px 6px 2px;cursor:pointer;background:var(--sheet)}
+.panel .t{font:11.5px/1.2 var(--mono);display:flex;justify-content:space-between;color:var(--ink2)}
+.panel .t b{color:var(--ink);font-weight:600}
+.panel.on{background:var(--cobalt-wash)}
+.panel.on .t b{color:var(--cobalt)}
+.panel.on path.cohort{stroke:var(--cobalt)}
+
+/* segment table and register */
+.two{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+.tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.data{border-collapse:collapse;width:100%;font:12.5px/1.3 var(--mono);font-variant-numeric:tabular-nums}
+table.data th{font-weight:500;color:var(--ink3);text-align:right;padding:6px 8px;border-bottom:1px solid var(--ink);white-space:nowrap;vertical-align:bottom}
+table.data td{padding:5px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+table.data th:first-child,table.data td:first-child{text-align:left}
+table.seg tbody tr{cursor:pointer}
+#reg td:nth-child(2),#reg th:nth-child(2){text-align:left}
+.stack figure{margin-bottom:18px}
+table.seg tbody tr:hover td{background:#eeece5}
+table.seg tbody tr.on td{background:var(--cobalt-wash);color:var(--cobalt)}
+table.seg tbody tr.on td:first-child{box-shadow:inset 3px 0 0 var(--cobalt)}
+.reg-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 16px;margin:4px 0 8px}
+.reg-head h3{font:600 19px/1.3 var(--serif);margin:0}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+button{font:500 12.5px/1 var(--mono);color:var(--ink);background:var(--sheet);border:1px solid var(--ink);padding:8px 12px;border-radius:0;cursor:pointer}
+button:hover{background:var(--ink);color:var(--sheet)}
+button:focus-visible,.idx tr:focus-visible,.panel:focus-visible,table.seg tr:focus-visible{outline:2px solid var(--cobalt);outline-offset:1px}
+td.risk-hi{color:var(--ink);font-weight:600}
+.muted{color:var(--ink3)}
+
+.checks td:last-child{font-weight:600}
+.notes{font-size:15px;color:var(--ink2)}
+.notes li{margin:0 0 6px;max-width:46em}
+footer{font:12px/1.5 var(--mono);color:var(--ink3);max-width:1180px;margin:0 auto;padding:0 24px 40px}
+
+@media (max-width:900px){
+  .layout{grid-template-columns:minmax(0,1fr);gap:0}
+  aside{position:static;max-height:none;padding:18px 0 6px;border-bottom:1px solid var(--rule)}
+  .idx-wrap{max-height:232px;overflow:auto;border:1px solid var(--rule);background:var(--sheet)}
+  .two{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:520px){
+  body{font-size:16px}
+  .head-in,.layout,footer{padding-left:16px;padding-right:16px}
+  .multiples{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .panel .t span{display:none}
+}
+</style>
+</head>
+<body>
+<header class="head"><div class="head-in">
+  <div class="stamp"><span><b>Retention notebook</b> · entry 05</span><span>UCI Online Retail II, UK gift-ware wholesaler</span><span>orders 1 Dec 2009 to 9 Dec 2011</span><span>scored 10 Dec 2011</span></div>
+  <h1>A new customer has a {{M1}}% chance of ordering again the next month. The few who stay carry the business.</h1>
+  <p class="lede">{{CUSTOMERS}} identified customers, {{NEW_CUSTOMERS}} of them first seen between Jan 2010 and Nov 2011 in {{COHORTS}} monthly cohorts. Hover any cohort (the index, a panel, a line or a heatmap row) to follow it through every figure; click to pin it. Click a segment to open its customer list with churn risk.</p>
+</div></header>
+
+<div class="layout">
+<aside aria-label="Cohort index">
+  <h2>Cohort index</h2>
+  <p>% of cohort ordering in month 1, 6 and 12</p>
+  <div class="idx-wrap"><table class="idx" id="idx"><thead><tr><th>cohort</th><th>n</th><th>m1</th><th>m6</th><th>m12</th></tr></thead><tbody></tbody></table></div>
+</aside>
+
+<main>
+<section id="s1">
+  <div class="entry">§1 cohorts</div>
+  <h2>Month-1 retention is {{M1}}%. It slides to {{LOW}}% by month {{LOW_K}}, and Christmas pulls month 12 back up to {{M12}}%.</h2>
+  <p>Read the curve as a calendar effect as much as a decay. Most customers are small shops that restock before the gift season, so a cohort's twelfth month lands on the same season that brought it in. Month 12 ranges from {{WORST_M12}}% ({{WORST_M12_C}}) to {{BEST_M12}}% ({{BEST_M12_C}}) across the cohorts observed that long.</p>
+  <figure id="f1">
+    <figcaption><span class="fig">Fig. 1</span>Share of each cohort that orders in month k after its first order. Grey lines: one per cohort. Black: size-weighted average of the cohorts observed for k months (k = 1 to 12).</figcaption>
+    <div class="chart" id="c1"></div>
+    <div class="readout" id="r1"></div>
+  </figure>
+  <figure id="f2">
+    <figcaption><span class="fig">Fig. 2</span>The same curves one cohort per panel, months 1 to 22 on a shared 0 to 45% scale; the dotted line is the average from Fig. 1. Number on the right: month-1 retention.</figcaption>
+    <div class="multiples" id="c2"></div>
+  </figure>
+  <figure id="f3">
+    <figcaption><span class="fig">Fig. 3</span>Retention grid, cohort (rows) by month k after the first order (columns). Darker = higher share ordering. Each row stops at Nov 2011, the last complete month.</figcaption>
+    <div class="chart" id="c3"></div>
+  </figure>
+  <figure id="f4">
+    <figcaption><span class="fig">Fig. 4</span>Cumulative net revenue per acquired customer, £, by month since the first order. A customer is worth £{{REV_M0}} in month 0 across all cohorts; the slope after that is retention paying out.</figcaption>
+    <div class="chart" id="c4"></div>
+  </figure>
+</section>
+
+<section id="s2">
+  <div class="entry">§2 segments at 10 Dec 2011</div>
+  <h2>Champions are {{CHAMP_PCT}}% of customers and {{CHAMP_REV}}% of the last year's net revenue; {{LOST_PCT}}% of customers bought nothing in that year.</h2>
+  <p>RFM scores use the 365 days before 10 Dec 2011 (recency, order-days, net revenue), the same query as Wednesday's notebook. Champions also hold {{CHAMP_RISK}}% of the spend the churn model expects to lose and Loyal customers {{LOYAL_RISK}}%, so protecting them matters more than reviving the tail.</p>
+  <div class="stack">
+    <figure id="f5" style="margin-top:8px;max-width:640px">
+      <figcaption><span class="fig">Fig. 5</span>Each segment's share of customers (open dot) against its share of 12-month net revenue (filled dot). Click a segment.</figcaption>
+      <div class="chart" id="c5"></div>
+    </figure>
+    <figure style="margin-top:8px">
+      <figcaption><span class="fig">Table 1</span>Segments. Risk and expected loss cover the {{SCORED}} customers who ordered in the last 12 months.</figcaption>
+      <div class="tbl-wrap"><table class="data seg" id="segtbl"><thead><tr><th>segment</th><th>customers</th><th>% cust.</th><th>% net rev.</th><th>median days since order</th><th>mean churn risk</th><th>expected £ lost</th></tr></thead><tbody></tbody></table></div>
+    </figure>
+  </div>
+  <figure id="f6">
+    <div class="reg-head"><h3 id="reg-title">Customer register</h3><div class="btns"><button type="button" id="more">show 25 more</button><button type="button" id="csv">download this list (CSV)</button></div></div>
+    <figcaption id="reg-cap"></figcaption>
+    <div class="tbl-wrap"><table class="data" id="reg"><thead><tr><th>customer</th><th>country</th><th>R F M</th><th>days since order</th><th>order-days, 12 mo</th><th>net £, 12 mo</th><th>churn risk</th><th>expected £ lost</th></tr></thead><tbody></tbody></table></div>
+  </figure>
+</section>
+
+<section id="s3">
+  <div class="entry">§3 who to call</div>
+  <h2>{{TOP_N}} calls ranked by risk × spend reach {{REACH_VALUE}}% of the spend expected to be lost. Ranked by risk alone, the same calls reach {{REACH_RISK}}%.</h2>
+  <p>The customers most likely to leave are mostly small accounts. Multiplying each customer's churn risk by their last 12 months of gross spend puts large accounts with a moderate risk ahead of small ones with a high risk. Total expected spend lost across the list: £{{SPEND_AT_RISK}}.</p>
+  <div class="two">
+    <figure id="f7">
+      <figcaption><span class="fig">Fig. 6</span>Share of expected spend lost reached against share of the {{SCORED}} scored customers called, for two orderings of the 10 Dec 2011 list. Dashed: calling at random.</figcaption>
+      <div class="chart" id="c7"></div>
+    </figure>
+    <figure id="f8">
+      <figcaption><span class="fig">Fig. 7</span>Calibration on the held-out window (1 Sep to 9 Dec 2011), by risk decile: predicted (open) vs observed (filled) churn %. Overall {{CAL_PRED}}% predicted, {{CAL_OBS}}% observed.</figcaption>
+      <div class="chart" id="c8"></div>
+    </figure>
+  </div>
+  <p class="aside-note">The ranking held up out of time; the level did not. The only earlier gift season the model could learn from had low churn, so it under-predicts this one. Use the order of the list, and size campaigns on observed churn by decile.</p>
+</section>
+
+<section id="s4">
+  <div class="entry">§4 method and checks</div>
+  <h2>Every number on this page comes from the marts, and the page is only written if all {{N_TIES}} tie-outs pass.</h2>
+  <div class="tbl-wrap"><table class="data checks"><thead><tr><th>check</th><th>value</th><th>result</th></tr></thead><tbody>{{TIES}}</tbody></table></div>
+  <ul class="notes">
+    <li>Orders are order-days: a customer's invoices on the same day count once (9.9% of orders were a second same-day invoice). Revenue is net of returns matched to their purchase.</li>
+    <li>Cohorts start in Jan 2010. Dec 2009 is left-censored: the data begins on 1 Dec 2009, so everyone active then looks new.</li>
+    <li>Churn = no order in the 99 days after the snapshot. Model: logistic regression on point-in-time features with a purged out-of-time design (notebook 04).</li>
+    <li>Built with DuckDB marts (<span class="mono">dashboard/marts.sql</span>), Observable Plot 0.6.16 and d3 7.9.0; fonts IBM Plex Mono and Source Serif 4 (SIL OFL). One file, no external requests.</li>
+  </ul>
+</section>
+</main>
+</div>
+<footer>Abdul Rahman · data: Chen, D. (2019) Online Retail II, UCI Machine Learning Repository, CC BY 4.0 · code: github.com/Rahman17309/customer-retention-cohort-rfm</footer>
+
+<script>{{D3}}</script>
+<script>{{PLOT}}</script>
+<script>
+(() => {
+const D = {{DATA}};
+const INK = "#16181d", INK2 = "#4b505a", INK3 = "#7d8089", FAINT = "#c3bfb3", COBALT = "#1c45c4", PAPER = "#f5f4ef";
+const SEGS = ["Champions","Loyal","New","Promising","Needs attention","Cannot lose","At risk","Hibernating","Lost"];
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const lab = c => MON[+c.slice(5,7)-1] + " " + c.slice(2,4);
+const labLong = c => MON[+c.slice(5,7)-1] + " " + c.slice(0,4);
+const pct = v => v == null ? "–" : v.toFixed(1);
+const gbp = d3.format(",.0f");
+const style = {fontFamily:"IBM Plex Mono, monospace", fontSize:"11px", background:"transparent", color:INK, overflow:"visible"};
+
+const grid = D.grid.map(([c,k,n,a,r,cum]) => ({c,k,n,a,r,cum}));
+const curve = D.curve.map(([k,r,cohorts,n]) => ({k,r,cohorts,n}));
+const summ = D.summary.map(([c,n,m1,m3,m6,m12,cum12]) => ({c,n,m1,m3,m6,m12,cum12}));
+const cohorts = summ.map(d => d.c);
+const byC = Object.fromEntries(summ.map(d => [d.c, d]));
+const C = D.custCols;
+const customers = D.customers.map(r => Object.fromEntries(C.map((k,i) => [k, r[i]])));
+const segs = D.segments.map(([segment,customers,pc,pr,psr,rec,scored,risk,esl,net]) => ({segment,customers,pc,pr,psr,rec,scored,risk,esl,net}));
+const call = D.call.map(([ranking,n,x,y]) => ({ranking,n,x,y}));
+const cal = D.calibration.map(([decile,n,predicted,observed]) => ({decile,n,predicted,observed}));
+const retMax = Math.max(45, d3.max(grid.filter(d => d.k > 0), d => d.r));
+
+const state = {hover:null, pin:null, seg:"Champions", shown:25};
+const active = () => state.hover ?? state.pin;
+const W = el => Math.max(280, el.getBoundingClientRect().width);
+
+/* ---------- cohort index ---------- */
+const idxBody = document.querySelector("#idx tbody");
+idxBody.innerHTML = summ.map(d => `<tr data-c="${d.c}" tabindex="0"><td>${lab(d.c)}</td><td>${d.n}</td>` +
+  [d.m1,d.m6,d.m12].map(v => `<td class="${v==null?"na":""}">${v==null?"·":v.toFixed(0)}</td>`).join("") + "</tr>").join("");
+
+/* ---------- figures ---------- */
+function fig1() {
+  const el = document.getElementById("c1");
+  const rows = grid.filter(d => d.k > 0);
+  const p = Plot.plot({
+    style, width: W(el), height: 300, marginLeft: 40, marginRight: 70,
+    x: {label: "months after first order →", domain: [1, 22], ticks: [1,3,6,9,12,15,18,22]},
+    y: {label: "↑ % of cohort ordering", domain: [0, retMax], grid: true},
+    marks: [
+      Plot.line(rows, {x:"k", y:"r", z:"c", stroke:FAINT, strokeWidth:1, curve:"linear", className:"cl", ariaLabel: d => "c:"+d.c}),
+      Plot.line(rows, {x:"k", y:"r", z:"c", stroke:"#000", strokeOpacity:0, strokeWidth:10, ariaLabel: d => "c:"+d.c, className:"hit"}),
+      Plot.line(curve, {x:"k", y:"r", stroke:INK, strokeWidth:2.4}),
+      Plot.dot(curve, {x:"k", y:"r", fill:INK, r:2.2}),
+      Plot.text(curve.filter(d => d.k === 1 || d.k === 12), {x:"k", y:"r", text: d => d.r.toFixed(1)+"%", dy:-10, fill:INK, fontWeight:600}),
+      Plot.text([curve[curve.length-1]], {x:"k", y:"r", text: () => "average", dx:8, dy:12, textAnchor:"start", fill:INK})
+    ]
+  });
+  p.querySelectorAll("[aria-label]").forEach(n => {
+    if (n.classList.contains("cl") || n.closest(".cl")) n.querySelectorAll?.("path").forEach(q => q.classList.add("cl"));
+  });
+  el.replaceChildren(p);
+}
+
+function fig2() {
+  const el = document.getElementById("c2");
+  el.replaceChildren();
+  const pw = Math.max(96, (W(el) / Math.max(1, Math.floor(W(el) / 128))) - 12);
+  for (const s of summ) {
+    const rows = grid.filter(d => d.c === s.c && d.k > 0);
+    const div = document.createElement("div");
+    div.className = "panel"; div.dataset.c = s.c; div.tabIndex = 0;
+    div.innerHTML = `<div class="t"><b>${lab(s.c)}</b><span>n ${s.n}</span><em>${pct(s.m1)}</em></div>`;
+    const p = Plot.plot({
+      style: {...style, fontSize:"9px"}, width: pw, height: 62, margin: 2, marginBottom: 4,
+      x: {domain:[1,22], axis:null}, y: {domain:[0, retMax], axis:null},
+      marks: [
+        Plot.ruleY([0], {stroke:FAINT}),
+        Plot.line(curve, {x:"k", y:"r", stroke:INK3, strokeDasharray:"1.5,2", strokeWidth:1}),
+        Plot.line(rows, {x:"k", y:"r", stroke:INK, strokeWidth:1.5, className:"cohort"}),
+      ]
+    });
+    p.querySelectorAll("g.cohort path").forEach(q => q.classList.add("cohort"));
+    div.appendChild(p);
+    el.appendChild(div);
+  }
+}
+
+function fig3() {
+  const el = document.getElementById("c3");
+  const w = W(el), rows = grid.filter(d => d.k > 0);
+  const p = Plot.plot({
+    style, width: w, height: 22 + cohorts.length * 17, marginLeft: 52, marginTop: 22, padding: 0.06,
+    x: {label: null, axis: "top", type: "band", domain: d3.range(1, 23), tickFormat: d => (w < 560 && d % 3 && d !== 1) ? "" : d},
+    y: {label: null, domain: cohorts, tickFormat: lab},
+    color: {type: "linear", domain: [0, retMax], range: ["#f1efe8", INK]},
+    marks: [
+      Plot.cell(rows, {x:"k", y:"c", fill:"r", className:"hm", ariaLabel: d => "c:"+d.c,
+        title: d => `${labLong(d.c)} cohort, month ${d.k}: ${d.r.toFixed(1)}% (${d.a} of ${d.n})`}),
+      w >= 640 ? Plot.text(rows, {x:"k", y:"c", text: d => d.r.toFixed(0), fill: d => d.r > retMax*0.55 ? PAPER : INK, fontSize: 9, pointerEvents:"none"}) : null
+    ]
+  });
+  p.querySelectorAll("g.hm rect").forEach(q => q.classList.add("hm"));
+  el.replaceChildren(p);
+}
+
+function fig4() {
+  const el = document.getElementById("c4");
+  const last = cohorts.map(c => grid.filter(d => d.c === c).at(-1));
+  const p = Plot.plot({
+    style, width: W(el), height: 280, marginLeft: 52, marginRight: 64,
+    x: {label: "months after first order →", domain: [0, 22]},
+    y: {label: "↑ £ per acquired customer", grid: true, tickFormat: d => "£" + gbp(d)},
+    marks: [
+      Plot.line(grid, {x:"k", y:"cum", z:"c", stroke:FAINT, strokeWidth:1, className:"cl", ariaLabel: d => "c:"+d.c}),
+      Plot.line(grid, {x:"k", y:"cum", z:"c", stroke:"#000", strokeOpacity:0, strokeWidth:10, ariaLabel: d => "c:"+d.c, className:"hit"}),
+      Plot.dot(last, {x:"k", y:"cum", r:1.6, fill:INK3}),
+      Plot.text([last[0]], {x:"k", y:"cum", text: d => `${lab(d.c)}: £${gbp(d.cum)}`, dy:-10, textAnchor:"end", fill:INK2})
+    ]
+  });
+  el.replaceChildren(p);
+}
+
+function fig5() {
+  const el = document.getElementById("c5");
+  const w = W(el);
+  const p = Plot.plot({
+    style, width: w, height: 300, marginLeft: 112, marginRight: 34,
+    x: {label: "% of customers (open) → % of 12-month net revenue (filled)", domain: [0, 90], grid: true, labelAnchor: "left"},
+    y: {label: null, domain: SEGS},
+    marks: [
+      Plot.barX(segs, {y:"segment", x:90, fill:"transparent", ariaLabel: d => "s:"+d.segment}),
+      Plot.link(segs, {y1:"segment", y2:"segment", x1:"pc", x2:"pr", stroke: d => d.segment === state.seg ? COBALT : INK3, strokeWidth: 1.4, markerEnd: "arrow", pointerEvents:"none"}),
+      Plot.dot(segs, {y:"segment", x:"pc", r:4, stroke: d => d.segment === state.seg ? COBALT : INK, fill: PAPER, pointerEvents:"none"}),
+      Plot.dot(segs, {y:"segment", x:"pr", r:4, fill: d => d.segment === state.seg ? COBALT : INK, pointerEvents:"none"}),
+      Plot.text(segs, {y:"segment", x: d => Math.max(d.pc, d.pr), text: d => `${pct(d.pc)} → ${pct(d.pr)}`, dx: 10, textAnchor:"start",
+        fill: d => d.segment === state.seg ? COBALT : INK2, pointerEvents:"none"})
+    ]
+  });
+  p.querySelectorAll('[aria-label^="s:"]').forEach(n => n.addEventListener("click", () => selectSeg(n.getAttribute("aria-label").slice(2))));
+  p.querySelectorAll("g[aria-label='y-axis tick label'] text, g[aria-label='y-axis tick label'] tspan").forEach(n => {
+    if (n.textContent === state.seg) { n.setAttribute("fill", COBALT); n.setAttribute("font-weight", "600"); }
+  });
+  el.replaceChildren(p);
+}
+
+function fig7() {
+  const el = document.getElementById("c7");
+  const w = W(el);
+  const topN = {{TOP_N}} / customers.filter(d => d.churn_risk != null).length * 100;
+  const at = r => call.filter(d => d.ranking === r).reduce((a, b) => Math.abs(b.x - topN) < Math.abs(a.x - topN) ? b : a);
+  const pts = [at("risk x spend"), at("risk alone")];
+  const p = Plot.plot({
+    style, width: w, height: 290, marginLeft: 44, marginRight: 16,
+    x: {label: "% of scored customers called →", domain: [0, 100]},
+    y: {label: "↑ % of expected spend lost reached", domain: [0, 100], grid: true},
+    marks: [
+      Plot.line([[0,0],[100,100]], {stroke: INK3, strokeDasharray: "3,3"}),
+      Plot.ruleX([topN], {stroke: INK3}),
+      Plot.line([{x:0,y:0,ranking:"risk x spend"}, ...call.filter(d => d.ranking === "risk x spend")], {x:"x", y:"y", stroke: COBALT, strokeWidth: 2.2}),
+      Plot.line([{x:0,y:0,ranking:"risk alone"}, ...call.filter(d => d.ranking === "risk alone")], {x:"x", y:"y", stroke: INK, strokeWidth: 1.6}),
+      Plot.dot(pts, {x:"x", y:"y", r: 3.5, fill: d => d.ranking === "risk alone" ? INK : COBALT}),
+      Plot.text(pts.slice(0, 1), {x:"x", y:"y", text: d => `risk × spend: ${d.y.toFixed(1)}%`, dx: 10, dy: 14, textAnchor:"start", fontWeight: 600, fill: COBALT}),
+      Plot.text(pts.slice(1), {x:"x", y:"y", text: d => `risk alone: ${d.y.toFixed(1)}%`, dx: 8, dy: 12, textAnchor:"start", fontWeight: 600, fill: INK}),
+      Plot.text([{x: topN, y: 98}], {x:"x", y:"y", text: () => `${d3.format(",")({{TOP_N}})} calls`, dx: 4, textAnchor:"start", fill: INK2})
+    ]
+  });
+  el.replaceChildren(p);
+}
+
+function fig8() {
+  const el = document.getElementById("c8");
+  const p = Plot.plot({
+    style, width: W(el), height: 290, marginLeft: 44, marginRight: 16,
+    x: {label: "risk decile (1 = lowest) →", type: "band", domain: d3.range(1, 11)},
+    y: {label: "↑ churn %", domain: [0, 100], grid: true},
+    marks: [
+      Plot.link(cal, {x1:"decile", x2:"decile", y1:"predicted", y2:"observed", stroke: INK3}),
+      Plot.dot(cal, {x:"decile", y:"predicted", r: 3.5, stroke: INK, fill: PAPER}),
+      Plot.dot(cal, {x:"decile", y:"observed", r: 3.5, fill: INK}),
+      Plot.text(cal.filter(d => d.decile === 4), {x:"decile", y:"observed", text: () => "observed", dx: 8, textAnchor:"start", fill: INK}),
+      Plot.text(cal.filter(d => d.decile === 4), {x:"decile", y:"predicted", text: () => "predicted", dx: 8, textAnchor:"start", fill: INK2})
+    ]
+  });
+  el.replaceChildren(p);
+}
+
+/* ---------- segment table and register ---------- */
+function segTable() {
+  document.querySelector("#segtbl tbody").innerHTML = segs.map(d => `<tr data-s="${d.segment}" tabindex="0" class="${d.segment === state.seg ? "on" : ""}">
+    <td>${d.segment}</td><td>${d3.format(",")(d.customers)}</td><td>${pct(d.pc)}</td><td>${pct(d.pr)}</td>
+    <td>${d3.format(",")(Math.round(d.rec))}</td><td>${d.risk == null ? "–" : (d.risk*100).toFixed(0) + "%"}</td><td>${gbp(d.esl)}</td></tr>`).join("");
+}
+function segRows() {
+  return customers.filter(d => d.segment === state.seg)
+    .sort((a, b) => (b.expected_spend_lost ?? -1) - (a.expected_spend_lost ?? -1) || (b.net_365 ?? 0) - (a.net_365 ?? 0) || a.recency_days - b.recency_days);
+}
+function register() {
+  const rows = segRows(), s = segs.find(d => d.segment === state.seg);
+  document.getElementById("reg-title").textContent = `Customer register: ${state.seg}`;
+  document.getElementById("reg-cap").innerHTML = `<span class="fig">Table 2</span>${d3.format(",")(rows.length)} customers, sorted by expected spend lost (churn risk × 12-month gross spend), then 12-month net revenue. ` +
+    (s.scored < s.customers ? `${d3.format(",")(s.customers - s.scored)} have no order in the last 12 months, so no churn score.` : "");
+  document.querySelector("#reg tbody").innerHTML = rows.slice(0, state.shown).map(d => `<tr>
+    <td>${d.customer_id}</td><td>${d.country ?? "–"}</td><td>${d.r} ${d.f} ${d.m}</td><td>${d.recency_days}</td><td>${d.order_days_365}</td>
+    <td>${gbp(d.net_365)}</td><td class="${d.churn_risk >= 0.5 ? "risk-hi" : ""}">${d.churn_risk == null ? '<span class="muted">–</span>' : (d.churn_risk*100).toFixed(0) + "%"}</td>
+    <td>${d.expected_spend_lost == null ? '<span class="muted">–</span>' : gbp(d.expected_spend_lost)}</td></tr>`).join("");
+  const more = document.getElementById("more");
+  more.hidden = state.shown >= rows.length;
+  more.textContent = `show ${Math.min(25, rows.length - state.shown)} more`;
+}
+function selectSeg(s) {
+  if (!SEGS.includes(s)) return;
+  state.seg = s; state.shown = 25;
+  segTable(); register(); fig5();
+}
+document.getElementById("segtbl").addEventListener("click", e => { const tr = e.target.closest("tr[data-s]"); if (tr) selectSeg(tr.dataset.s); });
+document.getElementById("segtbl").addEventListener("keydown", e => { const tr = e.target.closest("tr[data-s]"); if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectSeg(tr.dataset.s); } });
+document.getElementById("more").addEventListener("click", () => { state.shown += 25; register(); });
+document.getElementById("csv").addEventListener("click", () => {
+  const cols = ["customer_id","segment","r","f","m","recency_days","order_days_365","net_365","country","churn_risk","expected_spend_lost"];
+  const esc = v => v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const csv = [cols.join(","), ...segRows().map(d => cols.map(c => esc(d[c])).join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
+  a.download = `customers_${state.seg.toLowerCase().replace(/\s+/g, "_")}_2011-12-10.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+/* ---------- cohort highlight across every figure ---------- */
+function highlight() {
+  const c = active();
+  document.querySelectorAll("#idx tr[data-c]").forEach(tr => { tr.classList.toggle("on", tr.dataset.c === c); tr.classList.toggle("pin", tr.dataset.c === state.pin); });
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.dataset.c === c));
+  for (const id of ["c1", "c3", "c4"]) {
+    const svg = document.querySelector(`#${id} svg`);
+    if (!svg) continue;
+    svg.classList.toggle("dim", c != null);
+    svg.querySelectorAll('[aria-label^="c:"]').forEach(n => {
+      const on = n.getAttribute("aria-label") === "c:" + c;
+      if (n.tagName === "path" && !n.parentNode.classList.contains("hit")) {
+        n.classList.add("cl"); n.classList.toggle("on", on);
+        if (on) n.parentNode.appendChild(n);
+      } else if (n.tagName === "rect") n.classList.toggle("on", on);
+    });
+  }
+  const r = document.getElementById("r1");
+  if (c == null) { r.classList.remove("on"); r.textContent = "Hover a cohort to read it here."; return; }
+  const s = byC[c];
+  r.classList.add("on");
+  r.textContent = `${labLong(c)}: ${s.n} new customers · month 1 ${pct(s.m1)}% · month 3 ${pct(s.m3)}% · month 6 ${pct(s.m6)}% · month 12 ${pct(s.m12)}%` +
+    (s.cum12 != null ? ` · £${gbp(s.cum12)} per customer by month 12` : " · not yet observed for 12 months") + (state.pin === c ? " · pinned" : "");
+}
+let raf = 0;
+function setHover(c) { if (state.hover === c) return; state.hover = c; cancelAnimationFrame(raf); raf = requestAnimationFrame(highlight); }
+function togglePin(c) { state.pin = state.pin === c ? null : c; highlight(); }
+const cohortOf = e => {
+  const a = e.target.closest?.('[aria-label^="c:"]'); if (a) return a.getAttribute("aria-label").slice(2);
+  const d = e.target.closest?.("[data-c]"); return d ? d.dataset.c : null;
+};
+for (const id of ["idx", "c1", "c2", "c3", "c4"]) {
+  const el = document.getElementById(id);
+  el.addEventListener("mouseover", e => { const c = cohortOf(e); if (c) setHover(c); });
+  el.addEventListener("mouseleave", () => setHover(null));
+  el.addEventListener("click", e => { const c = cohortOf(e); if (c) togglePin(c); });
+  el.addEventListener("keydown", e => { const c = cohortOf(e); if (c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); togglePin(c); } });
+  el.addEventListener("focusin", e => { const c = cohortOf(e); if (c) setHover(c); });
+}
+
+/* ---------- render ---------- */
+function renderAll() { fig1(); fig2(); fig3(); fig4(); fig5(); fig7(); fig8(); highlight(); }
+segTable(); register(); renderAll();
+let lastW = document.querySelector("main").clientWidth, t = 0;
+new ResizeObserver(() => {
+  const w = document.querySelector("main").clientWidth;
+  if (Math.abs(w - lastW) < 8) return;
+  lastW = w; clearTimeout(t); t = setTimeout(renderAll, 120);
+}).observe(document.querySelector("main"));
+})();
+</script>
+</body>
+</html>
