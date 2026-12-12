@@ -8,7 +8,8 @@ transactions** (UCI Online Retail II, Dec 2009 – Dec 2011) with Python, DuckDB
 > download, data-quality pipeline and data dictionary. Day 2: exploratory analysis and first findings.
 > Day 3: SQL deep-dive (cohorts, revenue retention, RFM, segment migration, lapse vs own rhythm).
 > Day 4: churn-signal model with out-of-time validation and a ranked risk list. Day 5: an interactive
-> lab-notebook dashboard ([live page ↗](https://rahman17309.github.io/work/retention-dashboard.html)).
+> lab-notebook dashboard ([live page ↗](https://rahman17309.github.io/work/retention-dashboard.html)). Day 6: £ sizing
+> of a win-back and a second-order programme, and a [recommendations report](reports/recommendations.md).
 
 ## The business problem
 
@@ -270,6 +271,60 @@ click that does not refill the register, or sideways scroll at 390 px.
 **Segment snapshot.** The page scores RFM on 10 Dec 2011, the date the churn list was scored, so the segment and
 the risk on each register row describe the same day. Wednesday's segment table used 1 Dec 2011; the Champion
 shares (16.6% of customers, 69.9% of revenue) came out the same on both dates.
+
+## Day 6: £ impact sizing and recommendations
+
+Notebook [06_impact](notebooks/06_impact.ipynb), code [`src/impact.py`](src/impact.py), queries
+[`sql/07_value_of_a_save`](sql/07_value_of_a_save.sql) and [`sql/08_second_order_value`](sql/08_second_order_value.sql).
+**Report for the Head of CRM: [reports/recommendations.md](reports/recommendations.md).**
+
+Day 4's list valued a churner at their whole last-12-months spend. Today replaces that with **measured values**:
+
+- **Value of a save.** At 10 Dec 2010, the same calendar date one year before the live list (so the same Dec–Mar window),
+  customers who ordered in the next 99 days are compared with those who did not on net revenue over the next 365 days,
+  per £1 of prior-year spend, within five spend bands (`NTILE`, ratio of sums).
+- **Value of a second order.** 2010 joiners, revenue in the 365 days after the first order, reordered within 90 days vs
+  not, within five first-order size bands.
+- **Assumptions, labelled as such:** £12 per call, £1 per email, 40% gross margin, 10% save rate. Every result also comes
+  as a break-even save rate and a 27-cell sensitivity grid; ranges are 1,000 seeded bootstrap resamples (identical on rerun).
+
+| Finding | Number |
+|---|---:|
+| Value of a save per £1 of prior-year spend: under £251 / £966–£2,064 / over £2,064 | £2.24 / £0.78 / £0.59 |
+| Revenue at stake on the 10 Dec 2011 list: Day 4 shortcut vs measured | £1,961,832 vs **£1,696,404** (95% CI £1.54m–£1.86m) |
+| Same, finer strata / risk shifted to last year's 67.3% churn | £1,915,955 / £2,080,037 |
+| Top 850 by risk × value of a save: at stake, per call | £622,836 (CI £556,007–£709,330), £733 |
+| Per call: everyone (4,250) / top 850 by risk alone | £399 / £306 |
+| Break-even save rate: top 850 by value / everyone / risk alone | **4.1%** / 7.5% / 9.8% |
+| The other 3,400 calls at a 10% save rate | +£2,143 net for +£40,800 of calls |
+| Best number of calls at a 5% / 10% / 20% save rate | 432 / 2,870 / 4,079 |
+| Holdout of 425 / 425 detects a 10% save rate | 34% of the time (80% power needs 1,374 per arm) |
+| Dec 2010 churners back in Sep–Nov 2011: Christmas buyers vs others | 32.3% vs 29.3% (p = 0.100) |
+| Early second order: extra first-year revenue for today's 371 new customers | £1,353 (CI £1,166–£1,587), break-even at 0.18% extra second orders |
+
+![Value of a save by spend band](images/23_value_of_a_save.png)
+
+![Four call policies](images/24_programmes.png)
+
+![Net contribution by number of calls](images/25_call_depth.png)
+
+What this changes:
+
+- **A save is not worth a year of spend.** Churners still brought £0.33–£0.71 per £1 because many came back later, and big
+  accounts that stayed spent less than the year before. Revenue at risk is a range, about £1.5m–£2.1m, not £1.96m.
+- **Target by value, and call fewer people.** The 850 customers with the most value at stake pay for the calls at half the
+  save rate that calling everyone needs. Ranking by value of a save moves 130 names and adds £10,964 at stake against the
+  Day 4 list, so that list was already close.
+- **Measure the save rate first.** Every depth decision hangs on it, and an 850-customer test is too small to see a 10%
+  effect reliably. Recommendation 1 in the report is a properly sized holdout.
+- **Christmas buyers stay on the list.** I expected them to come back in the autumn on their own; the data says they do
+  not do so more than other churners.
+- **The second-order email is the cheapest win.** Even as an upper bound (early reorderers were keener to begin with), it
+  pays at 0.18% extra second orders.
+
+Outputs: [`data/impact/call_list_2011-12-10.csv`](data/impact/call_list_2011-12-10.csv) (the 850 to call, ranked, with value
+at stake) and the tables behind every figure in [`data/impact/`](data/impact). Second-order chart:
+[`images/26_second_order_value.png`](images/26_second_order_value.png).
 
 ## Plan for the week
 
