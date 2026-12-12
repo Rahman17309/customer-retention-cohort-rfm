@@ -360,3 +360,73 @@ A: No. It is the share of *expected* spend lost reached by the top 850 customers
 The out-of-time test gave 48.9% on observed outcomes, which is reassuring, but the model under-predicted the gift
 season (44.2% vs 55.3%), so I would trust the order of the list more than the level, and size the budget on observed
 churn by decile.
+
+## Day 6 (Sat 12 Dec 2026) — £ impact sizing and recommendations
+
+### What I did
+- Wrote `sql/07_value_of_a_save.sql`: at a past snapshot (10 Dec 2010), every customer active in the prior year with
+  their prior-year gross spend, a spend quintile (`NTILE`), whether they ordered in the next 99 days, and their net
+  revenue over the next 365 days.
+- Wrote `sql/08_second_order_value.sql`: 2010 joiners with their first-order value band, whether they reordered within
+  90 days, and their revenue over the 365 days after the first order.
+- Wrote `src/impact.py`: values today's 4,250-customer list with the measured value of a save, compares four call
+  policies, finds the best call depth for three save rates, runs a 27-cell sensitivity grid, a recalibration check,
+  a power calculation for a holdout test, a Christmas-buyer test, a second-order programme, and 1,000 seeded bootstrap
+  draws. Two runs give byte-identical outputs.
+- Notebook 06 runs it and draws four charts; `reports/recommendations.md` turns it into six ranked actions.
+
+### Key concepts
+- **Value of a save vs value at risk.** "Risk × last year's spend" assumes a churner loses all of it and a stayer repeats
+  it. Neither is true: churners still brought £0.33–£0.71 per £1 over the next year (many came back later), and the
+  largest accounts that stayed brought only £0.92. The difference between the two groups (£0.59 to £2.24 per £1) is
+  what a save is worth.
+- **Measure on the same calendar window.** The live list covers Dec–Mar, so the value was measured from 10 Dec 2010,
+  exactly a year earlier. A snapshot in May would mix in a different season.
+- **Break-even instead of a guessed effect.** With no campaign in the data, the save rate is unknown. The break-even save
+  rate (call cost ÷ (margin × value at stake per call)) does not depend on it, so it is the number to decide on: 4.1% for
+  the targeted list, 7.5% for calling everyone.
+- **Average vs marginal.** Calling everyone has a positive total at a 10% save rate, but the last 3,400 calls add £2,143
+  for £40,800. Decisions about depth should look at the marginal call, which is what the call-depth curve shows.
+- **Power before the test.** A 425 / 425 holdout detects a 10% save rate 34% of the time. Running an underpowered test
+  and reading "no significant effect" as "calls don't work" would be a costly mistake.
+- **Calibration-in-the-large.** The model's mean risk (58.5%) is below last year's churn in the same window (67.3%).
+  Shifting every log-odds by one constant to match keeps the ranking and shows how much the level matters (£2.08m vs £1.70m).
+- **Selection bias in "value of X".** Customers who come back or reorder early differ from those who don't. Comparing
+  within spend bands controls size, not keenness, so both values are upper estimates; finer strata gave a higher total,
+  which is evidence that size was not hiding the bias, not proof that there is none.
+
+### Interview Q&A
+
+**Q: The dashboard said £1.96m of spend at risk. Why does your report say £1.70m?**
+A: The dashboard multiplied each customer's churn probability by their last 12 months of spend, which assumes a churner
+loses all of it and a customer who stays spends the same again. I measured both on history: on the same Dec–Mar window
+a year earlier, churners still brought £0.33–£0.71 per £1 over the following year and large accounts that stayed brought
+£0.92. Using the measured difference by spend band gives £1.70m (95% CI £1.54m–£1.86m). Two other reasonable versions
+give £1.92m and £2.08m, so I report a range of about £1.5m–£2.1m.
+
+**Q: You don't know the save rate. How can you recommend anything?**
+A: By deciding on the break-even instead of the guess. The 850 customers with the most value at stake pay for £12 calls
+if a call keeps 4.1% of would-be churners; calling everyone needs 7.5%, and a list of the riskiest customers needs 9.8%.
+Whatever the true save rate is, the targeted list is the better bet. The depth (432 to 4,079 calls) does depend on the
+save rate, so the first recommendation is a holdout test that measures it.
+
+**Q: How would you design that test?**
+A: Randomise customers on the value-ranked list into called and not called, fix the outcome (an order within 99 days) and
+the analysis before starting, and size it first. At the list's expected 53.4% churn, a 425 / 425 split detects a 10% save
+rate only 34% of the time; 80% power needs 1,374 per arm. So either test deeper down the list or be clear that only a
+large effect will show. I would also stratify the randomisation by spend band so the arms are balanced on value.
+
+**Q: Why not just call the customers most likely to churn?**
+A: Because the riskiest customers are mostly small and already drifting away: the top 850 by risk hold £259,795 of value at
+stake (£306 per call), against £622,836 (£733 per call) for the top 850 by risk × value. Risk tells you who is leaving;
+value tells you whether it matters.
+
+**Q: What was the most surprising result?**
+A: Christmas buyers. Day 2 showed Sep–Nov joiners stall and then come back next season, so I expected customers who buy
+almost only in Sep–Dec to return in the autumn on their own and planned to hold them out of the January calls. On history
+they did not: 32.3% vs 29.3% of other churners came back in Sep–Nov (p = 0.100). The 156 on the list stay on it.
+
+**Q: Your second-order value is £1,353 per customer. Isn't that inflated?**
+A: Probably, and the report says so. Customers who reorder within 90 days were likely keener from the start, so £1,353 is
+an upper estimate of what an email causes. The decision survives it: at £1 per email the programme pays if it adds 0.18%
+second orders, so even a small fraction of that value is enough. A holdout on the email measures the real effect.
