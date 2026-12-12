@@ -1498,6 +1498,9 @@ print(f"re-ranking by value of a save vs the Day 4 list: +£{t8.value_at_stake -
       f"{850 - S['overlap_day4_vs_value_list']} names change")
 print(f"calling the other {ev.contacts - t8.contacts:,.0f} customers too: +£{ev.net_contribution - t8.net_contribution:,.0f} net "
       f"for +£{ev.contact_cost - t8.contact_cost:,.0f} of calls (at the baseline assumptions)")
+m = S["assumptions"]["gross_margin"]
+print(f"at a 5% save rate: everyone nets £{.05 * m * ev.value_at_stake - ev.contact_cost:,.0f}, "
+      f"the top 850 £{.05 * m * t8.value_at_stake - t8.contact_cost:,.0f}")
 rc = pd.read_csv(IMP / "programmes_recalibrated.csv", index_col=0)
 print("\\nrecalibrated to last year's churn level:"); print(rc[["value_at_stake", "net_contribution", "breakeven_save_rate"]].round(3).to_string())
 
