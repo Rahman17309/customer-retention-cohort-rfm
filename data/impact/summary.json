@@ -1,0 +1,52 @@
+{
+  "assumptions": {
+    "call_cost_gbp": 12.0,
+    "email_cost_gbp": 1.0,
+    "gross_margin": 0.4,
+    "save_rate": 0.1
+  },
+  "hist_customers": 4212,
+  "hist_churn_pct": 67.33143399810066,
+  "live_mean_risk_pct": 58.52229647058823,
+  "naive_spend_lost_all": 1961832.3282,
+  "value_at_stake_all": 1696404.216890985,
+  "value_at_stake_all_ci": [
+    1537126.0417866625,
+    1861797.3391106988
+  ],
+  "value_at_stake_fine_strata": 1915954.6577074453,
+  "value_at_stake_all_recalibrated": 2080037.4260217699,
+  "top850_stake": 622836.038959056,
+  "top850_stake_ci": [
+    556006.9461322695,
+    709329.7878014899
+  ],
+  "top850_share_of_all_pct": 36.71507254919073,
+  "overlap_day4_vs_value_list": 720,
+  "best_depth": {
+    "0.05": {
+      "n_called": 432,
+      "net_contribution": 2849.8780011694553
+    },
+    "0.1": {
+      "n_called": 2870,
+      "net_contribution": 20901.493380496828
+    },
+    "0.2": {
+      "n_called": 4079,
+      "net_contribution": 85392.72122627546
+    }
+  },
+  "seasonal_on_top850": 156,
+  "seasonal_stake_on_top850": 111224.57708421187,
+  "new_customers_live": 371,
+  "new_customers_last_365": 1565,
+  "new_cohort_customers": 3323,
+  "new_repeat_90_pct": 40.50556725850135,
+  "second_order_value_mean": 1352.8045692489077,
+  "second_order_value_mean_ci": [
+    1165.6172201747722,
+    1587.3466801567104
+  ],
+  "second_order_breakeven_pct": 0.1848012681822939
+}
