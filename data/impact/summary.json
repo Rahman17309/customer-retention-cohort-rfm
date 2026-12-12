@@ -37,6 +37,7 @@
       "net_contribution": 85392.72122627546
     }
   },
+  "top850_expected_churn_pct": 53.40682352941176,
   "seasonal_on_top850": 156,
   "seasonal_stake_on_top850": 111224.57708421187,
   "new_customers_live": 371,

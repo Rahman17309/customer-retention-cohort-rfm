@@ -1542,6 +1542,14 @@ print("top 850 by value, net contribution (£) by call cost, margin and save rat
 be = sens.drop_duplicates(["call_cost_gbp", "gross_margin"]).pivot(index="call_cost_gbp", columns="gross_margin", values="breakeven_save_rate")
 print("\\nbreak-even save rate:"); print((100 * be).round(1).to_string())"""),
     ("md", """\
+**Measuring the save rate.** Split the top 850 at random into called and not called. Without calls the list is expected
+to churn at the mean model risk; the table shows how often a 425 / 425 split would detect each save rate (two-sided,
+α = 0.05) and how many customers per arm 80% power needs."""),
+    ("code", """\
+pw = pd.read_csv(IMP / "holdout_power.csv")
+print(f"expected churn on the top 850 without calls: {S['top850_expected_churn_pct']:.1f}%")
+print(pw.round(3).to_string(index=False))"""),
+    ("md", """\
 ## 4. Christmas buyers: do they come back on their own?
 
 Day 2 found that Sep–Nov joiners stall after 90 days and come back the next season. If customers who buy almost only

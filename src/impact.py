@@ -249,7 +249,21 @@ def main() -> dict:
                                                  - len(live_new) * ASSUME["email_cost_gbp"]}
                             for c in [1, 2, 5, 10]])
 
-    # 7. bootstrap intervals
+    # 7. holdout test on the 850-call list: what save rate can a 50/50 split detect?
+    from statsmodels.stats.power import NormalIndPower
+    from statsmodels.stats.proportion import proportion_effectsize
+    base = d.loc[top, "churn_risk"].mean()                  # expected churn on the list without calls
+    pw = NormalIndPower()
+    power_rows = []
+    for sr in [0.05, 0.10, 0.15, 0.20]:
+        es = proportion_effectsize(base, base * (1 - sr))
+        power_rows.append({"save_rate": sr, "churn_called_pct": 100 * base * (1 - sr),
+                           "power_425_vs_425": pw.power(es, nobs1=N_CALLS / 2, alpha=0.05, ratio=1.0),
+                           "n_per_arm_for_80pct": pw.solve_power(es, power=0.8, alpha=0.05, ratio=1.0)})
+    power = pd.DataFrame(power_rows)
+    power.to_csv(OUT / "holdout_power.csv", index=False, float_format="%.4f")
+
+    # 8. bootstrap intervals
     boot = bootstrap(hist, new, live, live_new, edges, new_edges)
 
     # write
@@ -279,7 +293,7 @@ def main() -> dict:
         "top850_stake": prog.loc[tl, "value_at_stake"], "top850_stake_ci": ci(boot[f"stake::{tl}"]),
         "top850_share_of_all_pct": 100 * prog.loc[tl, "value_at_stake"] / d.value_at_stake.sum(),
         "overlap_day4_vs_value_list": len(set(L[tl]) & set(L["Top 850 by risk × spend (Day 4 list)"])),
-        "best_depth": best.to_dict(orient="index"),
+        "best_depth": best.to_dict(orient="index"), "top850_expected_churn_pct": 100 * base,
         "seasonal_on_top850": len(seasonal_on_list), "seasonal_stake_on_top850": seasonal_on_list.value_at_stake.sum(),
         "new_customers_live": len(live_new), "new_customers_last_365": annual_new, "new_cohort_customers": len(new),
         "new_repeat_90_pct": 100 * new.repeat_90.mean(),
