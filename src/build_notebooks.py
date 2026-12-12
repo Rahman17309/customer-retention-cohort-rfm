@@ -1411,6 +1411,200 @@ assert r.returncode == 0, "browser check failed\""""),
   external requests. The marts are also exported as CSV so the page can be rebuilt in Power BI or Tableau."""),
 ]
 
+NB06 = [
+    ("md", """\
+# 06 · Impact: what a targeted win-back programme is worth
+
+**Question for this notebook:** how much revenue is really at risk on the 10 Dec 2011 churn list, what is calling
+the top of the list worth compared with calling everyone, and what is a second-order programme for new customers
+worth?
+
+Day 4's list valued a churner at their whole last-12-months spend. That is a shortcut: some churners come back
+later anyway, and some customers who stay spend less next year. This notebook replaces it with two values
+**measured on history** (`src/impact.py`):
+
+- **Value of a save** ([`sql/07`](../sql/07_value_of_a_save.sql)). At 10 Dec 2010, the same calendar date one year
+  earlier (so the same Dec–Mar window), compare net revenue over the next 365 days for customers who ordered in
+  the 99-day window and those who did not, per £ of prior-year spend, within five spend bands.
+- **Value of a second order** ([`sql/08`](../sql/08_second_order_value.sql)). New customers of 2010: revenue in the
+  365 days after their first order, reordered within 90 days vs not, within five first-order size bands.
+
+Three things are **not in the data** and are labelled as assumptions: £12 per account-manager call, a 40% gross
+margin, and a 10% save rate (share of would-be churners a call keeps). Each result comes with the break-even save
+rate and a sensitivity grid, so the decision does not rest on a guessed save rate. Uncertainty: 1,000 seeded
+bootstrap resamples of the historical customers."""),
+    ("code", SETUP + """
+import json, sys
+import numpy as np
+from IPython.display import Markdown, display
+from statsmodels.stats.proportion import proportions_ztest
+sys.path.insert(0, str(ROOT / "src"))
+import impact
+summary = impact.main()
+IMP = ROOT / "data/impact"
+S = json.loads((IMP / "summary.json").read_text())   # the written file, so keys match what was saved
+def show(name):
+    display(Markdown(f"`sql/{name}`\\n```sql\\n{(ROOT / 'sql' / name).read_text()}\\n```"))
+print("assumptions:", S["assumptions"])
+print(f"history: {S['hist_customers']:,} customers active in the year to 10 Dec 2010; "
+      f"{S['hist_churn_pct']:.1f}% did not order in the next 99 days")"""),
+    ("md", "## 1. What is a save worth? Measured one year earlier, on the same window"),
+    ("code", 'show("07_value_of_a_save.sql")'),
+    ("code", """\
+bands = pd.read_csv(IMP / "save_value_by_band.csv", index_col="spend_band")
+print(bands.round(3).to_string())
+fig, ax = plt.subplots(figsize=(8, 3.8))
+x = np.arange(5)
+ax.bar(x - .2, bands.ratio_came_back, .4, color=ACCENT, label="ordered in the 99-day window")
+ax.bar(x + .2, bands.ratio_churned, .4, color=MUTED, label="did not (churned)")
+for i, r in enumerate(bands.itertuples()):
+    ax.annotate(f"save = £{r.save_value_per_gbp:.2f}\\nper £1", (i, max(r.ratio_came_back, r.ratio_churned) + .08),
+                ha="center", fontsize=8, color=INK)
+lo = [0] + bands.prior_gross_max.tolist()[:-1]
+ax.set_xticks(x, [f"band {b}\\n£{l:,.0f}–{h:,.0f}" if b < 5 else f"band 5\\nover £{l:,.0f}"
+                  for b, l, h in zip(bands.index, lo, bands.prior_gross_max)], fontsize=8)
+ax.set_ylabel("net revenue next 365 days\\nper £1 of prior-year spend")
+ax.set_ylim(0, bands.ratio_came_back.max() + .6)
+ax.set_title("A save is worth less than a year of spend for big accounts, more for small ones (10 Dec 2010 → 2011)",
+             fontsize=10, loc="left")
+ax.legend(frameon=False, fontsize=8, loc="upper right")
+fig.tight_layout(); fig.savefig(IMG / "23_value_of_a_save.png"); plt.show()"""),
+    ("code", """\
+lo, hi = S["value_at_stake_all_ci"]
+print(f"Day 4 shortcut (risk x last-12-month spend), all 4,250 scored: £{S['naive_spend_lost_all']:,.0f}")
+print(f"measured value at stake (risk x value of a save):            £{S['value_at_stake_all']:,.0f}  (95% CI £{lo:,.0f}–£{hi:,.0f})")
+print(f"  with finer strata (spend band x order-day band):            £{S['value_at_stake_fine_strata']:,.0f}")
+print(f"  with risk shifted to last year's {S['hist_churn_pct']:.1f}% churn (model mean {S['live_mean_risk_pct']:.1f}%): "
+      f"£{S['value_at_stake_all_recalibrated']:,.0f}")"""),
+    ("md", """\
+## 2. Four ways to spend the calls
+
+Each policy is valued with the same numbers: value at stake = risk × value of a save, revenue kept = save rate ×
+value at stake, net contribution = margin × revenue kept − calls × £12. The break-even save rate is the share of
+would-be churners a call has to keep for the programme to pay for itself; it does not depend on the save-rate
+assumption."""),
+    ("code", """\
+prog = pd.read_csv(IMP / "programmes.csv", index_col=0)
+show_cols = ["contacts", "expected_churners", "value_at_stake", "stake_per_contact", "contact_cost",
+             "net_contribution", "roi", "breakeven_save_rate"]
+print(prog[show_cols].round(3).to_string())
+tl, d4 = "Top 850 by risk × value of a save", "Top 850 by risk × spend (Day 4 list)"
+lo, hi = S["top850_stake_ci"]
+print(f"\\ntop 850 by value: £{S['top850_stake']:,.0f} at stake (95% CI £{lo:,.0f}–£{hi:,.0f}), "
+      f"{S['top850_share_of_all_pct']:.1f}% of all value at stake with 20% of the calls; "
+      f"{S['overlap_day4_vs_value_list']} of 850 customers are also on the Day 4 list")
+ev, t8 = prog.loc["Call everyone scored (4,250)"], prog.loc[tl]
+print(f"re-ranking by value of a save vs the Day 4 list: +£{t8.value_at_stake - prog.loc[d4, 'value_at_stake']:,.0f} at stake, "
+      f"{850 - S['overlap_day4_vs_value_list']} names change")
+print(f"calling the other {ev.contacts - t8.contacts:,.0f} customers too: +£{ev.net_contribution - t8.net_contribution:,.0f} net "
+      f"for +£{ev.contact_cost - t8.contact_cost:,.0f} of calls (at the baseline assumptions)")
+rc = pd.read_csv(IMP / "programmes_recalibrated.csv", index_col=0)
+print("\\nrecalibrated to last year's churn level:"); print(rc[["value_at_stake", "net_contribution", "breakeven_save_rate"]].round(3).to_string())
+
+fig, axes = plt.subplots(1, 2, figsize=(10, 3.6))
+names = ["Call everyone scored (4,250)", d4, tl, "Top 850 by risk alone"]
+short = ["everyone\\n(4,250)", "top 850\\nrisk × spend", "top 850\\nrisk × save value", "top 850\\nrisk alone"]
+cols = [MUTED, INK, ACCENT, BAD]
+axes[0].barh(short, prog.loc[names, "stake_per_contact"], color=cols)
+for i, v in enumerate(prog.loc[names, "stake_per_contact"]):
+    axes[0].text(v + 10, i, f"£{v:,.0f}", va="center", fontsize=9)
+axes[0].set_xlabel("value at stake per call (£)"); axes[0].invert_yaxis()
+axes[0].set_title("Money per call", loc="left", fontsize=10)
+axes[1].barh(short, 100 * prog.loc[names, "breakeven_save_rate"], color=cols)
+for i, v in enumerate(prog.loc[names, "breakeven_save_rate"]):
+    axes[1].text(100 * v + .2, i, f"{100 * v:.1f}%", va="center", fontsize=9)
+axes[1].set_xlabel("save rate needed to break even (%)"); axes[1].invert_yaxis(); axes[1].set_yticklabels([])
+axes[1].set_title("A targeted list pays at half the save rate", loc="left", fontsize=10)
+fig.suptitle("£12 a call, 40% margin (assumptions); value at stake measured on 2010-11", x=.01, ha="left", fontsize=8, color="#6b7280")
+fig.tight_layout(); fig.savefig(IMG / "24_programmes.png"); plt.show()"""),
+    ("md", "## 3. How far down the list to call"),
+    ("code", """\
+depth = pd.read_csv(IMP / "call_depth.csv")
+best = pd.DataFrame(S["best_depth"]).T
+print("best depth by save rate (list ranked by value at stake):"); print(best.round(0).to_string())
+fig, ax = plt.subplots(figsize=(8, 3.6))
+for s, c in zip([0.05, 0.10, 0.20], [MUTED, ACCENT, INK]):
+    q = depth[depth.save_rate == s]
+    ax.plot(q.n_called, q.net_contribution / 1000, color=c, lw=1.8)
+    b = S["best_depth"][str(s)]
+    ax.plot(b["n_called"], b["net_contribution"] / 1000, "o", color=c, ms=5)
+    ax.annotate(f"save rate {s:.0%}: best at {b['n_called']:,.0f} calls, £{b['net_contribution'] / 1000:,.1f}k",
+                (b["n_called"], b["net_contribution"] / 1000), xytext=(6, 4), textcoords="offset points", fontsize=8, color=c)
+ax.axhline(0, color=INK, lw=.6); ax.axvline(850, color=MUTED, lw=.6, ls=":")
+ax.text(860, ax.get_ylim()[0] * .8 if ax.get_ylim()[0] < 0 else 1, "850 calls", fontsize=8, color="#6b7280")
+ax.set_xlabel("customers called, highest value at stake first"); ax.set_ylabel("net contribution (£k)")
+ax.set_title("How deep to call depends on the save rate, which nobody has measured yet", loc="left", fontsize=10)
+fig.tight_layout(); fig.savefig(IMG / "25_call_depth.png"); plt.show()"""),
+    ("code", """\
+sens = pd.read_csv(IMP / "sensitivity.csv")
+grid = sens.pivot_table(index=["call_cost_gbp", "gross_margin"], columns="save_rate", values="net_contribution")
+print("top 850 by value, net contribution (£) by call cost, margin and save rate:"); print(grid.round(0).to_string())
+be = sens.drop_duplicates(["call_cost_gbp", "gross_margin"]).pivot(index="call_cost_gbp", columns="gross_margin", values="breakeven_save_rate")
+print("\\nbreak-even save rate:"); print((100 * be).round(1).to_string())"""),
+    ("md", """\
+## 4. Christmas buyers: do they come back on their own?
+
+Day 2 found that Sep–Nov joiners stall after 90 days and come back the next season. If customers who buy almost only
+in Sep–Dec reliably return in the autumn, a January call to them is wasted. Test on history: among the 10 Dec 2010
+churners, did Christmas buyers (q4 share ≥ 0.75) come back in Sep–Nov 2011 more often than everyone else?"""),
+    ("code", """\
+seas = pd.read_csv(IMP / "seasonal_buyers.csv")
+print(seas.round(1).to_string(index=False))
+n = seas.churners_dec_2010.values
+k = np.round(seas.came_back_sep_nov_2011_pct.values / 100 * n).astype(int)
+z, p = proportions_ztest(k, n)
+print(f"\\ncame back in Sep–Nov 2011: {k[0]}/{n[0]} vs {k[1]}/{n[1]}, two-proportion z = {z:.2f}, p = {p:.3f}")
+print(f"Christmas buyers on today's top-850 list: {S['seasonal_on_top850']}, £{S['seasonal_stake_on_top850']:,.0f} at stake")"""),
+    ("md", "## 5. A second-order programme for new customers"),
+    ("code", 'show("08_second_order_value.sql")'),
+    ("code", """\
+so = pd.read_csv(IMP / "second_order_by_band.csv", index_col="first_band")
+print(so.round(1).to_string())
+lo, hi = S["second_order_value_mean_ci"]
+print(f"\\n2010 joiners: {S['new_cohort_customers']:,}; reordered within 90 days: {S['new_repeat_90_pct']:.1f}%")
+print(f"new customers today (first order in the last 90 days, no second order yet): {S['new_customers_live']}; "
+      f"new customers in the last 365 days: {S['new_customers_last_365']:,}")
+print(f"value of a second order for today's new customers: £{S['second_order_value_mean']:,.0f} on average (95% CI £{lo:,.0f}–£{hi:,.0f})")
+print(f"break-even: {S['second_order_breakeven_pct']:.2f}% extra second orders at £1 per email and 40% margin")
+print(pd.read_csv(IMP / "second_order_programme.csv").round(0).to_string(index=False))
+
+fig, ax = plt.subplots(figsize=(8, 3.4))
+x = np.arange(5)
+ax.bar(x - .2, so.rev_repeat, .4, color=ACCENT, label="second order within 90 days")
+ax.bar(x + .2, so.rev_no_repeat, .4, color=MUTED, label="no second order by day 90")
+for i, r in enumerate(so.itertuples()):
+    ax.annotate(f"+£{r.second_order_value:,.0f}", (i - .2, r.rev_repeat + 60), ha="center", fontsize=8, color=ACCENT)
+lo_e = [0] + so.first_net_max.tolist()[:-1]
+ax.set_xticks(x, [f"£{l:,.0f}–{h:,.0f}" if b < 5 else f"over £{l:,.0f}" for b, l, h in zip(so.index, lo_e, so.first_net_max)], fontsize=8)
+ax.set_xlabel("first-order value band"); ax.set_ylabel("net revenue, next 365 days (£)")
+ax.set_title("2010 joiners: an early second order goes with £800–2,800 more in the first year", loc="left", fontsize=10)
+ax.legend(frameon=False, fontsize=8)
+fig.tight_layout(); fig.savefig(IMG / "26_second_order_value.png"); plt.show()"""),
+    ("md", """\
+## What this changes
+
+- **A save is not worth a year of spend.** Measured on the same Dec–Mar window a year earlier, a customer who came
+  back brought £0.59 more net revenue over the next year per £1 of prior spend than one who went quiet, if they spent
+  over £2,064, and £2.24 more if they spent under £251. On today's list that puts the value at stake at £1.70m (95% CI
+  £1.54m–£1.86m) instead of Day 4's £1.96m; finer strata give £1.92m and last year's churn level £2.08m, so the honest
+  range is about £1.5m–£2.1m.
+- **Targeting halves the save rate a call needs.** The top 850 by risk × value of a save hold £622,836 at stake (95% CI
+  £556,007–£709,330), £733 per call against £399 for calling all 4,250 and £306 for the 850 riskiest. The programme
+  breaks even if calls keep 4.1% of would-be churners, against 7.5% for calling everyone and 9.8% for a risk-only
+  list. Re-ranking by value of a save moves 130 names and adds £10,964 at stake, so Day 4's list was already close.
+- **Calling everyone buys little.** At a 10% save rate the other 3,400 calls add £2,143 of contribution for £40,800
+  of call time.
+- **The right depth is unknown until the save rate is measured.** It is 432 calls at 5%, 2,870 at 10% and 4,079 at
+  20%. The first step is a holdout test on the top of the list, not a full roll-out.
+- **Christmas buyers are not coming back on their own.** Among Dec 2010 churners, 32.3% of Christmas buyers ordered
+  in Sep–Nov 2011 against 29.3% of everyone else (p = 0.100). The 156 on today's top 850 (£111,225 at stake) stay on
+  the list.
+- **A second-order email is cheap to justify.** An early second order goes with £1,353 more first-year revenue for
+  today's 371 new customers (95% CI £1,166–£1,587). That is an upper bound, because customers who reorder early
+  were keener to begin with, but even so the email pays at 0.18% extra second orders. 1,565 customers joined in the
+  last year, so this is a standing programme, not a one-off."""),
+]
+
 
 def build(name: str, cells: list[tuple[str, str]]) -> None:
     nb = nbf.v4.new_notebook()
@@ -1424,7 +1618,7 @@ def build(name: str, cells: list[tuple[str, str]]) -> None:
     print("wrote", f"notebooks/{name}.ipynb")
 
 
-NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03, "04_churn_model": NB04, "05_dashboard": NB05}
+NOTEBOOKS = {"01_data_quality": NB01, "02_eda": NB02, "03_sql_deep_dive": NB03, "04_churn_model": NB04, "05_dashboard": NB05, "06_impact": NB06}
 
 if __name__ == "__main__":
     filt = sys.argv[1] if len(sys.argv) > 1 else ""
