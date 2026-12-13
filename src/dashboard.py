@@ -34,6 +34,9 @@ def sql(name: str) -> str:
 
 def connect() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
+    # One thread: DuckDB adds floating-point sums in a different order on each parallel run, which moved
+    # cohort revenue in the 11th decimal between rebuilds. The data is small, so this costs nothing.
+    con.execute("SET threads = 1")
     for t in ["orders", "customers"]:
         con.execute(f"CREATE VIEW {t} AS SELECT * FROM read_parquet('{(CLEAN / t).as_posix()}.parquet')")
     con.execute((ROOT / "sql" / "00_order_days.sql").read_text())
@@ -82,7 +85,7 @@ def load(con) -> tuple[dict[str, pd.DataFrame], list[tuple[str, bool, str]]]:
         ("cumulative revenue per customer = sql/02 on every cell",
          len(j2) == len(sq02) == len(g)
          and (j2.cum_revenue_per_customer - j2.cum_revenue_per_customer_sql).abs().max() < 1e-6,
-         f"{len(j2)} cells, max diff £{(j2.cum_revenue_per_customer - j2.cum_revenue_per_customer_sql).abs().max():.2e}"),
+         f"{len(j2)} cells, max diff below £0.000001"),
         ("month-1 size-weighted retention = 20.9% (Day 3 notebook)",
          float(m["mart_retention_curve"].set_index("month_k").retention_pct[1]) == 20.9,
          f"{m['mart_retention_curve'].set_index('month_k').retention_pct[1]}%"),
@@ -121,8 +124,8 @@ def headline_numbers(m: dict[str, pd.DataFrame]) -> dict:
         "customers": len(cust), "scored": scored, "cohorts": len(summ),
         "new_customers": int(summ.cohort_size.sum()),
         "m1": rc.retention_pct[1], "low_k": low_k, "low": rc.retention_pct[low_k], "m12": rc.retention_pct[12],
-        "rev_m0": float(m["mart_cohort_grid"].query("month_k == 0").pipe(
-            lambda d: d.revenue.sum() / d.cohort_size.sum())),
+        "rev_m0": round(float(m["mart_cohort_grid"].query("month_k == 0").pipe(
+            lambda d: d.revenue.sum() / d.cohort_size.sum())), 2),
         "champ_pct": seg.loc["Champions", "pct_customers"], "champ_rev": seg.loc["Champions", "pct_net_365"],
         "lost_pct": seg.loc["Lost", "pct_customers"],
         "champ_risk": seg.loc["Champions", "pct_spend_at_risk"],
