@@ -1,0 +1,18 @@
+# Versions the committed outputs were last rebuilt and verified with (Python 3.13.18, 2026-12-13).
+# requirements.txt gives the minimums; install these to rebuild in the same environment before running src/verify_rebuild.py.
+# Playwright drives headless Chromium for the dashboard browser check (src/screenshot_dashboard.py).
+duckdb==2.0.1
+ipykernel==7.4.0
+joblib==1.6.0
+matplotlib==3.11.2
+nbclient==0.11.0
+nbformat==5.11.1
+numpy==2.5.3
+pandas==3.0.5
+patsy==1.0.3
+playwright==1.63.0
+pyarrow==26.0.1
+scikit-learn==1.9.1
+scipy==1.18.1
+statsmodels==0.15.0
+threadpoolctl==3.7.0
