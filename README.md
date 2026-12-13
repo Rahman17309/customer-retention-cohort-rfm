@@ -4,12 +4,12 @@ How well does a UK online gift-ware wholesaler keep its customers, which custome
 for, and which behaviours warn that a customer is about to go quiet? Built on **two years of real
 transactions** (UCI Online Retail II, Dec 2009 – Dec 2011) with Python, DuckDB SQL and executed notebooks.
 
-> Status: **in progress** (week 3 of my weekly portfolio plan, 7–13 Dec 2026). Day 1: problem, data
-> download, data-quality pipeline and data dictionary. Day 2: exploratory analysis and first findings.
-> Day 3: SQL deep-dive (cohorts, revenue retention, RFM, segment migration, lapse vs own rhythm).
-> Day 4: churn-signal model with out-of-time validation and a ranked risk list. Day 5: an interactive
-> lab-notebook dashboard ([live page ↗](https://rahman17309.github.io/work/retention-dashboard.html)). Day 6: £ sizing
-> of a win-back and a second-order programme, and a [recommendations report](reports/recommendations.md).
+> Status: **complete** (built 7–13 Dec 2026). A fresh clone downloads the data and rebuilds every result in
+> about 70 seconds, and `src/verify_rebuild.py` confirms it matches what is committed here.
+>
+> **[Open the live dashboard ↗](https://rahman17309.github.io/work/retention-dashboard.html)** ·
+> **[Read the recommendations ↗](reports/recommendations.md)** ·
+> **[Case study ↗](https://rahman17309.github.io/work/customer-retention-cohort-rfm.html)**
 
 ## The business problem
 
@@ -32,6 +32,44 @@ retention budget and asks five questions:
    contacting everyone?
 
 The deliverable is a segment playbook, a ranked churn-risk list and £-sized recommendations.
+
+## Results at a glance
+
+| | Identified customers, Dec 2009 – Dec 2011 unless stated |
+|---|---|
+| Clean base | **5,839 customers, 36,319 orders, £16.40m** of net product revenue; a duplicated week (22,844 lines, £378,710) removed |
+| New customers who order again within a year | **70.5%** (Kaplan-Meier); Sep–Nov joiners 61.2% vs 73.2% for the rest (log-rank p = 0.00044) |
+| Cohort retention, month 1 → low → month 12 | **20.9% → 13.4% (month 10) → 18.4%**: Christmas buyers come back a year later |
+| Revenue per new customer | £446 in the first month, **£1,512** by month 12 |
+| Concentration | Gini 0.736; Champions are **16.6%** of customers and **69.9%** of 12-month revenue |
+| RFM as a churn ranker (out of time) | AUC **0.801**; a 15-feature model adds only +0.006 among active customers (CI 0.000–0.011) |
+| What the model adds | ranking by risk × spend: the riskiest 20% hold **48.9%** of churners' spend vs 10.8% by risk alone |
+| Revenue at stake on the 10 Dec 2011 list | **£1.70m** (95% CI £1.54m–£1.86m), not the £1.96m a "lose last year's spend" shortcut gives |
+| Win-back calls (£12 a call, 40% margin) | top 850 by value break even at a **4.1%** save rate; calling all 4,250 needs 7.5% |
+| Reproducibility | fresh clone: **32 of 32** data files and notebooks reproduce |
+
+**The five questions, answered**
+
+1. **Retention:** about one new customer in five orders again the next month (20.9%). The share slides to 13.4% by month
+   10 and jumps back to 18.4% in month 12, because many customers buy for Christmas once a year. Seven in ten
+   (70.5%) place a second order within a year, but the median wait is 126 days. Jan–May 2011 cohorts look weaker than
+   Jan–May 2010 (53.5% vs 65.0% ordered again in months 1–6), but 2010 is flattered by customers who only look new because the
+   data starts in Dec 2009, so that gap is an upper bound.
+2. **Segments:** revenue is very concentrated. Champions (16.6% of customers) bring 69.9% of the last 12 months'
+   revenue, and 87.3% of them ordered again in the next 99 days in an out-of-time check, against 13.4% of Lost.
+   Champions also hold 28.4% of the spend the model expects to lose, so protecting them matters more than chasing
+   the Hibernating tail.
+3. **Churn signals:** frequency and being overdue against the customer's own rhythm carry the signal (×1.36 odds of
+   churn per SD overdue); plain recency adds nothing once those are known. Out of time the model barely beats the RFM
+   score (AUC 0.771 vs 0.765 among active customers). Its value is in ranking by money: the same 20% of calls reach
+   48.9% of churners' spend instead of 10.8%.
+4. **Seasonality:** Sep–Nov joiners keep pace for 90 days and then stall until the next season. A flat 90-day churn
+   rule is wrong: 29.7% of customers silent for 90+ days on 1 Sep 2011 ordered again by 9 Dec. But Christmas-leaning
+   churners did **not** come back on their own more than others (32.3% vs 29.3%, p = 0.100), so they stay on the list.
+5. **Value:** a save is worth £0.59 to £2.24 of next-year revenue per £1 of last year's spend, so £1.70m is at stake.
+   Calling the 850 customers with the most value at stake reaches £622,836 of it (£733 a call) and pays at a 4.1% save
+   rate. Nobody knows the save rate yet, and a 425 / 425 holdout would see a 10% effect only 34% of the time, so the
+   first recommendation is a properly sized test. A second-order email to new customers pays at 0.18% extra second orders.
 
 ## Data
 
@@ -326,21 +364,77 @@ Outputs: [`data/impact/call_list_2011-12-10.csv`](data/impact/call_list_2011-12-
 at stake) and the tables behind every figure in [`data/impact/`](data/impact). Second-order chart:
 [`images/26_second_order_value.png`](images/26_second_order_value.png).
 
-## Plan for the week
+## Project structure
 
-| Day | Work |
-|---|---|
-| Mon | Problem, data download, logged cleaning pipeline, data dictionary, data-quality notebook |
-| Tue | Exploratory analysis and first findings |
-| Wed | SQL deep-dive: cohorts, RFM, inter-purchase gaps (DuckDB, CTEs and window functions) |
-| Thu | Churn-signal model with out-of-time validation |
-| Fri | Dashboard |
-| Sat | £ impact sizing and recommendations |
-| Sun | Final write-up, interview Q&A, fresh-clone check |
+```
+src/            download_data.py (pinned, hash-checked) · clean.py (28 rules, 17 checks) · dashboard.py · impact.py
+                build_notebooks.py · run_notebooks.py · screenshot_dashboard.py · verify_rebuild.py
+sql/            00–08: order-days, cohorts, revenue retention, RFM, own rhythm, migration, churn features, value of a save / second order
+notebooks/      01 data quality · 02 EDA · 03 SQL deep-dive · 04 churn model · 05 dashboard · 06 impact (all executed)
+dashboard/      marts.sql, page template, vendored Plot / d3 / fonts, the built single-file page
+data/           clean/ (Parquet + DQ log) · model/ (risk list, calibration) · output/dashboard/ (marts) · impact/
+reports/        recommendations.md for the Head of CRM
+docs/           data_dictionary.md
+images/         every chart in this README
+```
 
-## Reproduce
+## Reproduce and verify
 
 ```bash
-pip install -r requirements.txt
-bash run_all.sh
+git clone https://github.com/Rahman17309/customer-retention-cohort-rfm && cd customer-retention-cohort-rfm
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-lock.txt     # tested versions (requirements.txt has the minimums)
+python -m playwright install chromium    # headless browser for the dashboard check in notebook 05
+bash run_all.sh                          # ~70 s: verified download -> cleaning -> notebooks (dashboard, impact)
+python src/verify_rebuild.py             # rebuilt results must match the committed ones; exits 1 if not
 ```
+
+`verify_rebuild.py` compares all 26 committed data files (cleaned Parquet tables, DQ log, validation report, model
+outputs, dashboard marts and impact tables) and the text output of all 6 notebooks with the versions at HEAD. Numbers
+must agree to 12 significant digits and never by half a penny or more. The raw data is not committed; the download step
+checks it against pinned SHA-256 hashes instead. Charts and the dashboard HTML are presentation and are not compared.
+
+**Fresh-clone check (13 Dec 2026):** a clean clone in a new environment (Python 3.13, pandas 3.0, DuckDB 2.0) downloaded
+and verified the data and rebuilt everything with exit code 0 in 68 seconds. The first comparison passed 29 of 32 files.
+What it found:
+
+- **Three dashboard marts changed in the 11th decimal** (cohort revenue, largest difference 8.7e-11). DuckDB adds
+  floating-point sums in a different order on each parallel run. No published figure moved, but the files were not
+  identical. Fixed by running the dashboard's DuckDB connection on one thread (`src/dashboard.py`); two consecutive
+  rebuilds then wrote byte-identical marts.
+- **Notebook 05 printed that noise**: a tie-out's max difference (£5.68e-13 vs £4.55e-13) and the month-0 revenue per
+  customer to 16 digits. Both are now printed at a stable precision.
+- **Notebooks 02 and 06 looked different but were not**: Jupyter had split the same printed text into a different
+  number of chunks. The check now compares each cell's printed text as one block.
+- **`requirements.txt` did not list Playwright**, which the dashboard browser check imports, so a clean environment
+  could not finish `run_all.sh`. Added, and the tested versions are pinned in `requirements-lock.txt`.
+
+After the fixes, a second fresh clone installed from the lock file reproduced **32 of 32 files**: 26 data files (22
+byte-identical CSVs, Parquet tables equal in content) and all 6 notebooks with identical text output; every chart came
+out byte-identical.
+
+## What I would do with current data
+
+- **Run the holdout before anything else.** The save rate decides whether 432 or 4,079 calls is right; size the test
+  for the effect worth detecting (1,374 per arm for 10%).
+- **Recalibrate before each gift season.** The model ranked well out of time but under-predicted gift-season churn
+  (44.2% vs 55.3%); with a second season of data the level can be learned instead of patched.
+- **Bring in margins and contact history.** The £ figures use an assumed 40% margin and £12 a call; real margins by
+  product and the CRM's own contact log would turn break-even save rates into a budget.
+- **Recover guest orders.** 22.77% of lines have no customer ID, peaking in November; matching guests by email or
+  address would show how much peak-season acquisition the cohorts miss.
+- **Schedule the rebuild** (`run_all.sh` + `verify_rebuild.py`) in CI, so a change in data or libraries shows up as a diff.
+
+## Week plan
+
+| Day | Focus | Status |
+|---|---|---|
+| Mon | Problem, data download, logged cleaning pipeline, data dictionary, data-quality notebook | ✅ |
+| Tue | Exploratory analysis and first findings | ✅ |
+| Wed | SQL deep-dive: cohorts, RFM, inter-purchase gaps (DuckDB, CTEs and window functions) | ✅ |
+| Thu | Churn-signal model with out-of-time validation | ✅ |
+| Fri | Lab-notebook dashboard (Observable Plot): linked cohort highlight, segment register, 10 tie-outs | ✅ |
+| Sat | £ impact sizing, recommendations, case study | ✅ |
+| Sun | Final write-up, interview Q&A, fresh-clone check | ✅ |
+
+Notes on learning and interview preparation: [LEARNING.md](LEARNING.md).
