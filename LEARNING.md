@@ -430,3 +430,81 @@ they did not: 32.3% vs 29.3% of other churners came back in Sep–Nov (p = 0.100
 A: Probably, and the report says so. Customers who reorder within 90 days were likely keener from the start, so £1,353 is
 an upper estimate of what an email causes. The decision survives it: at £1 per email the programme pays if it adds 0.18%
 second orders, so even a small fraction of that value is enough. A holdout on the email measures the real effect.
+
+## Day 7 (Sun 13 Dec 2026) — fresh-clone check and final write-up
+
+### What I did
+- Cloned the repo into an empty folder, installed `requirements.txt` into a new environment (Python 3.13, pandas 3.0,
+  DuckDB 2.0) and ran `run_all.sh`: download with hash check, cleaning, then all six notebooks, which also build the
+  dashboard and run the impact sizing. Exit code 0 in 68 seconds.
+- Added `src/verify_rebuild.py`: every committed table and every notebook's printed output is compared with the
+  version at HEAD, numbers to 12 significant digits and never by half a penny. It exits 1 if anything differs.
+- The first comparison passed 29 of 32 files. What it found:
+  - Three dashboard marts differed in the 11th decimal (cohort revenue, up to 8.7e-11). DuckDB sums floats in
+    parallel and the order of additions changes from run to run. Fixed with `SET threads = 1` on the dashboard
+    connection; two rebuilds in a row then wrote byte-identical files.
+  - Notebook 05 printed that noise (a tie-out difference of £5.68e-13 vs £4.55e-13, and the month-0 revenue per
+    customer to 16 digits). Both now print at a precision that does not move.
+  - Notebooks 02 and 06 differed only in how Jupyter had split the same printed text into chunks. The check now
+    joins each cell's printed text before comparing.
+  - `requirements.txt` did not list Playwright, which the dashboard's browser check imports. Added it, and pinned the
+    tested versions in `requirements-lock.txt`.
+- A second fresh clone, installed from the lock file: 32 of 32 files reproduce (22 CSVs byte-identical, Parquet equal in
+  content, all 6 notebooks with identical text output), and every chart came out byte-identical.
+- Final README: results at a glance, the five questions answered, project structure, reproduce-and-verify with what the
+  check found, and what I would do with current data.
+
+### Key concepts
+- **Floating-point addition is not associative.** (a + b) + c can differ from a + (b + c) in the last bit. A parallel
+  engine splits a SUM across threads and combines the parts in whatever order they finish, so the same query can return
+  values that differ around the 1e-11 level. Harmless for decisions, but it breaks byte-level checks.
+- **Make it deterministic or compare with a tolerance; know which you are doing.** I did both: one thread where the data
+  is small enough that it costs nothing, and a tolerance in the checker (12 significant digits, never half a penny) for
+  library upgrades that can still move the last bit.
+- **Don't print noise.** A printed 5.68e-13 or a 16-digit average looks precise but changes run to run, so every rebuild
+  shows a diff that means nothing. Print what the reader needs (below £0.000001, £446.14).
+- **Compare meaning, not packaging.** Two notebooks with the same printed text in a different number of output chunks
+  are the same result. The checker should compare what a reader sees, or it trains people to ignore its failures.
+- **A dependency used anywhere in the pipeline belongs in the requirements.** Playwright was installed on the machine I
+  built on, so I never noticed it was missing from `requirements.txt`. Only a clean environment shows that.
+- **Minimums vs a lock file.** `requirements.txt` says what the code needs at least; `requirements-lock.txt` says
+  exactly what the committed results were produced with. Use the lock to reproduce, the minimums to upgrade.
+
+### Interview Q&A
+
+**Q: Walk me through this project in two minutes.**
+A: A UK online gift-ware wholesaler, two years of real invoices (UCI Online Retail II). The Head of CRM asked how
+cohorts retain, who the customers are, what predicts churn, how much churn is just Christmas buying, and what a win-back
+programme is worth. I cleaned 1,067,371 lines with 28 logged rules (including a week exported twice) down to 5,839
+customers and £16.40m. Cohorts showed 20.9% month-1 retention with a Christmas bump at month 12. RFM already ranked who
+comes back with AUC 0.801 out of time; a 15-feature model added only +0.006, but ranking by risk × spend reached 48.9%
+of churners' spend instead of 10.8%. I then measured what a save is worth on the same window a year earlier, which put
+£1.70m at stake rather than £1.96m, and showed the top 850 customers by value break even at a 4.1% save rate. Because
+nobody knows the save rate, the first recommendation is a properly sized holdout test.
+
+**Q: What would you say was the hardest decision in the project?**
+A: Being honest that the churn model barely beat RFM. It would have been easy to lead with AUC 0.806 and stop. The paired
+bootstrap showed the gain over RFM among active customers was +0.006 with a confidence interval touching zero, so I said
+so, and put the model's value where it is real: ranking by expected money lost, not by probability.
+
+**Q: Why does reproducibility matter for an analyst, not only for engineers?**
+A: Because the numbers end up in a report someone acts on. If a rerun next month gives a different revenue-at-stake figure
+with no change in the data, nobody can tell whether the business changed or the code did. Here the check found
+differences that did not change any decision, but it also found that a clean environment could not run the pipeline at
+all because a dependency was missing. That is exactly what a colleague would have hit on day one.
+
+**Q: The differences were 1e-11. Why fix them at all?**
+A: Because a check that always shows small differences gets ignored, and then it misses the big one. Making the marts
+byte-identical costs nothing on 5,839 customers and means any future diff is a real change. Where I can't remove the
+noise, library upgrades for example, the checker has an explicit tolerance tied to the unit: half a penny.
+
+**Q: How would you put this into production?**
+A: Run the cleaning, the RFM snapshot and the risk scoring monthly on new data, with the validation checks as a gate. Keep
+`verify_rebuild.py` in CI for code changes. Recalibrate the churn level before each gift season, since the model
+under-predicted it (44.2% vs 55.3%). Feed the value-ranked list to the CRM tool with a random holdout flag built in, so
+every month also measures the save rate.
+
+**Q: What would you do differently?**
+A: Ask for margin and contact-history data on day one: the £ sizing rests on an assumed 40% margin and £12 a call, and
+those could be real numbers. And I would build the reproducibility check on day one, not day seven, so the
+float-ordering issue and the missing dependency never reach a commit.
